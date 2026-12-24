@@ -1,0 +1,44 @@
+name Amberwood Falls
+finish 5840
+beacon 2920
+ground -350 130
+ground 350 130
+ground 920 -100
+ground 1300 -215
+ground 2040 -215
+ground 2500 -55
+ground 2940 40
+ground 3360 40
+ground 3760 -120
+ground 4140 -240
+ground 4910 -240
+ground 5380 -80
+ground 5770 20
+ground 6200 20
+loop 1680 148
+loop 4560 176
+boost 1360
+boost 4200
+spring 830
+spring 3090
+spring 5130
+shelf 936 1220 56
+shelf 1270 1510 126
+shelf 1560 1820 194
+shelf 1950 2230 148
+shelf 3200 3530 200
+shelf 3610 3960 245
+shelf 4060 4420 177
+shelf 5230 5650 94
+drone 540
+drone 1130
+drone 2330
+drone 3000
+drone 3950
+drone 5190
+fall 295 320 135
+fall 1080 290 186
+fall 2180 240 125
+fall 3370 410 180
+fall 4660 315 240
+fall 5480 370 155

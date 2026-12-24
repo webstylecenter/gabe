@@ -1,0 +1,55 @@
+name Frostline Bay
+finish 6730
+beacon 3400
+ground -340 50
+ground 280 50
+ground 780 -155
+ground 990 -240
+ground 1820 -240
+ground 2250 -100
+ground 2660 -235
+ground 3260 -235
+ground 3580 -100
+ground 3970 75
+ground 4190 75
+ground 4700 -100
+ground 5150 -305
+ground 5920 -305
+ground 6430 -50
+ground 6650 5
+ground 7100 5
+loop 1390 168
+loop 2960 124
+loop 5560 165
+boost 1050
+boost 2690
+boost 5200
+spring 675
+spring 2170
+spring 4120
+spring 6020
+shelf 780 1150 -2
+shelf 1220 1550 150
+shelf 1620 1990 90
+shelf 2300 2640 70
+shelf 2700 3090 128
+shelf 3160 3510 115
+shelf 4250 4590 230
+shelf 4670 4990 285
+shelf 5060 5450 220
+shelf 5540 5890 172
+shelf 6160 6540 80
+drone 460
+drone 1960
+drone 2490
+drone 3640
+drone 4440
+drone 4980
+drone 6310
+fall 335 355 195
+fall 1250 225 220
+fall 2520 390 120
+fall 3250 280 175
+fall 4610 430 185
+fall 5660 300 225
+fall 6460 350 125

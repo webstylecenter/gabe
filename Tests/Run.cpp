@@ -93,7 +93,7 @@ int main(int argc,char** argv)
     for(int i=0;i<95;++i) high.step({1});
     std::cout<<"Upper route: "<<high.x<<" "<<high.z<<std::endl;
     assert(high.z>=110);
-    for(auto course:{c,reef})
+    for(auto course:{c,reef,load("Content/Courses/Amberwood.gale"),load("Content/Courses/Frostline.gale")})
     {
         for(auto l:course.loops)
         {

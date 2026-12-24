@@ -32,6 +32,16 @@ public:
     double MessageUntil=0;
 private:
     UPROPERTY() TObjectPtr<ACameraActor> Camera;
+    UPROPERTY() TObjectPtr<class UDirectionalLightComponent> Sun;
+    UPROPERTY() TObjectPtr<class USkyLightComponent> Fill;
+    UPROPERTY() TObjectPtr<class UExponentialHeightFogComponent> Mist;
+    UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> Squall;
+    UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> Clouds;
+    UPROPERTY() TObjectPtr<UProceduralMeshComponent> Bolt;
+    bool Flashes=true;
+    int32 Climate=0;
+    void ConfigureWeather();
+    void UpdateWeather(double Time,const FVector& View);
     UPROPERTY() TObjectPtr<UMaterialInterface> Surface;
     UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> Tide;
     UPROPERTY() TObjectPtr<AActor> Stage;

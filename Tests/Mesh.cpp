@@ -63,6 +63,21 @@ int main()
     Garden sea(606),track(377),vista(26);
     sea.water(c); track.track(c); vista.vista(c);
     inspect(sea.m);inspect(track.m);inspect(vista.m); inspect(vista.peaks); inspect(vista.trunks); inspect(vista.fronds);
+    for(int season=1;season<=3;++season)
+    {
+        Garden weather(990,season),trees(123,season);
+        weather.precipitation();
+        inspect(weather.m);
+        trees.tree({},196);
+        inspect(trees.m);
+        if(season!=3) inspect(trees.fronds);
+        if(season==1)
+        {
+            Garden bolt(782);
+            bolt.lightning();
+            inspect(bolt.m);
+        }
+    }
     inspect(courier());inspect(sentinel());inspect(token());inspect(grass());
     inspect(tyre(true));inspect(tyre(false));inspect(rotor());
     std::cout<<parts<<" meshes, "<<vertices<<" vertices, "<<triangles<<" triangles checked\n";

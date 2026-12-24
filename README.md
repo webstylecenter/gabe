@@ -1,14 +1,25 @@
-# Gale · Sunbreak Coast
+# Gale
 
-![Gale in Unreal Engine 5.6.1 – de robotkoerier bij de waterval op Sunbreak Coast](Preview/Sunbreak-Palms.png)
+![Gale in Unreal Engine 5.6.1 – de robotkoerier bij de waterval op Sunbreak Coast](Preview/Weather-Sun.png)
 
-Race als robotkoerier op één wiel langs tropische kliffen, spring over drones en bouw snelheid op voor de loopings. **Gale** is een 3D-sidescroller voor Windows met twee speelbare banen en een [lokale baaneditor](Baaneditor.html).
+Race als robotkoerier op één wiel langs tropische kliffen, spring over drones en bouw snelheid op voor de loopings. **Gale** is een 3D-sidescroller voor Windows met vier speelbare banen en een [lokale baaneditor](Baaneditor.html).
 
 [Installatie](#installatie) · [Besturing](#de-eerste-rit) · [Baaneditor](#een-eigen-baan-maken) · [Tests](#code-en-verificatie)
 
+**Let op bij lichtgevoeligheid** — De tweede baan bevat bliksemflitsen. Start met `-NoLightning` of druk in de eerste baan op **F** om ze uit te zetten.
+
+## Vier banen langs de kust
+
+De foto bovenaan toont **1 · Sunbreak Coast** op een zonnige zomermiddag. De beelden hieronder komen ook rechtstreeks uit Unreal Engine.
+
+| 2 · Tideglass Run | 3 · Amberwood Falls | 4 · Frostline Bay |
+|---|---|---|
+| ![Slagregen en bliksem](Preview/Weather-Storm.png) | ![Herfstbomen bij de waterval](Preview/Weather-Autumn.png) | ![Sneeuw tussen de dennen](Preview/Weather-Winter.png) |
+| Avondstorm met slagregen, harde wind en bliksem | Lage namiddagzon en dwarrelende herfstbladeren | Koud ochtendlicht en vallende sneeuw |
+
 ## Installatie
 
-Je hebt **Unreal Engine 5.6** (getest met 5.6.1), Visual Studio met de workload **Game development with C++**, MSVC v143, de Windows SDK en [Git LFS](https://git-lfs.com/) nodig. Installeer Git LFS in de omgeving waarin je Git gebruikt. De Unreal-assets in Content nemen samen ongeveer 543 MB in beslag.
+Je hebt **Unreal Engine 5.6** (getest met 5.6.1), Visual Studio met de workload **Game development with C++**, MSVC v143, de Windows SDK en [Git LFS](https://git-lfs.com/) nodig. Installeer Git LFS in de omgeving waarin je Git gebruikt. De Unreal-assets in Content nemen samen ongeveer 587 MiB in beslag.
 
 ### Project ophalen
 
@@ -33,9 +44,9 @@ De repository heet `gabe` en het Unreal-project heet `Gale.uproject`. De modelle
 
 ## Beeld en materialen
 
-De kust gebruikt procedurele materialen voor gesteente, planten, metaal en stromend water. De bestaande M_Solar en M_Tide blijven beschikbaar als reserve. De Blender-afbeeldingen in Preview tonen de eerdere versie. De huidige belichting en oppervlakken zijn zichtbaar tijdens Play in Unreal.
+De golven en schuimkoppen veranderen met het weer. Het water buigt over de rand van de kliffen en spat onderaan uiteen in schuim en nevel. `Source/Gale/Weather.cpp` regelt het licht, de neerslag en de bliksem. `Tools/Weather.py` bevat de shaders voor het water en het weer. De bestaande M_Solar en M_Tide blijven beschikbaar als reserve. De Blender-afbeeldingen in Preview tonen de eerdere versie. De huidige belichting en oppervlakken zijn zichtbaar tijdens Play in Unreal.
 
-Voor een vaste testlocatie kun je UnrealEditor.exe starten met het absolute pad naar Gale.uproject gevolgd door `-game -windowed -ResX=1600 -ResY=900 -GaleView=790`. Dit plaatst de robot bij de eerste waterval. De parameter geldt alleen voor editorbuilds. Met P verberg je de HUD voor een foto.
+Voor een vaste testlocatie kun je UnrealEditor.exe starten met het absolute pad naar Gale.uproject gevolgd door `-game -windowed -ResX=1600 -ResY=900 -GaleView=790`. Dit plaatst de robot bij de eerste waterval. Voeg bijvoorbeeld `-GaleLevel=2` toe voor de stormbaan. De parameters GaleView en GaleLevel gelden alleen voor editorbuilds. Met P verberg je de HUD voor een foto.
 
 ### Modellen en materialen van de kust
 
@@ -46,6 +57,7 @@ De Unreal-assets in `Content/CoastArt` zijn direct speelbaar. De rotsen gebruike
 - [Cliff Side](https://polyhaven.com/a/cliff_side) en [Leafy Grass](https://polyhaven.com/a/leafy_grass)
 - [Mountainside](https://polyhaven.com/a/mountainside) voor de rotswanden met 8K-texturen
 - [Palm Tree Bark](https://polyhaven.com/a/palm_tree_bark) en [Aerial Grass Rock](https://polyhaven.com/a/aerial_grass_rock) voor stammen en eilandhellingen
+- [Brown Mud Leaves 01](https://polyhaven.com/a/brown_mud_leaves_01) en [Snow 02](https://polyhaven.com/a/snow_02) voor de herfst- en winterbodem
 
 De palmkronen, stammen en verre bergkammen worden in Studio.h gemodelleerd. De nevel bestaat uit hoogtemist en bewegende transparante lagen achter de baan. De geïmporteerde Nanite-bergwanden staan tussen de groene eilanden en de verre bergkammen. Het eerdere beeld van dezelfde locatie staat in [de vorige preview](Preview/Coast-4K.png).
 
@@ -65,7 +77,8 @@ Probeer eerst **rechts + B** of **D + S**. Je versnelt en rolt onder de gevaren 
 | Opladen bij stilstand | Houd B vast, tik A herhaaldelijk, laat B los | Houd S vast, tik spatie, laat S los |
 | Opnieuw beginnen | Menu | R |
 | Fotostand, wereld stil en HUD uit | View | P |
-| Wisselen tussen de twee banen | RB | 1 of 2 |
+| Volgende baan of direct kiezen | RB | 1, 2, 3 of 4 |
+| Bliksem aan of uit | — | F |
 | Interne resolutie 75% of 100% | LB | Q |
 | Eigen baan laden of herladen | — | L |
 
@@ -95,7 +108,7 @@ De editor controleert de structuur en enkele geometrische grenzen. Hij kan niet 
 - **Geen compileerresultaat** — Kijk naar de eerste fout in het venster van Start-Gale.bat. De compilerlog staat doorgaans in `%LOCALAPPDATA%\UnrealBuildTool\Log.txt`. Controleer de engineversie en de Windows SDK.
 - **Grijze vormen, ontbrekende kleur of water** — Controleer Window → Output Log op LogPython of ShaderCompileWorker. Controleer onder Plugins of Python Editor Script Plugin, Editor Scripting Utilities en Procedural Mesh Component actief zijn. Na herstel kun je via Tools → Execute Python Script het bestand `Content/Python/init_unreal.py` opnieuw uitvoeren. Het slaat bestaande materialen over. Hernoem een onvolledig materiaal eerst als je het wilt bewaren.
 - **Geen invoer** — Klik in de viewport en controleer met Windows + R → joy.cpl of de controller via USB of Bluetooth reageert. Probeer D en spatie. Gebruik geen Simulate.
-- **Windows-build maken** — Start eerst één keer de editor en controleer alle drie de materialen. Kies Platforms → Windows → Package Project. Test eerst een Development-build. De twee ingebouwde baanbestanden moeten worden meegeleverd via de instelling DirectoriesToAlwaysStageAsUFS.
+- **Windows-build maken** — Start eerst één keer de editor en controleer de materialen. Kies Platforms → Windows → Package Project. Test eerst een Development-build. De vier ingebouwde baanbestanden moeten worden meegeleverd via de instelling DirectoriesToAlwaysStageAsUFS.
 - **Eigen baan weg** — De Saved-map kan bij het opschonen van een Unreal-project verdwijnen. Bewaar je originele bestanden buiten deze map.
 
 ## Code en verificatie
@@ -106,6 +119,6 @@ De editor controleert de structuur en enkele geometrische grenzen. Hij kan niet 
 - Open een **x64 Native Tools Command Prompt for VS 2022** in de projectmap en voer `Test-Gale.bat` uit voor de losse tests. Met Node.js 20 of nieuwer draait de editortest mee. Het testscript raakt je eigen baan niet aan.
 - De Blender-voorbeelden zijn reproduceerbaar met de optionele hulpmiddelen in Tools. Bouw vanuit de projectmap `cl /std:c++20 /EHsc /O2 Tools\Export.cpp`. Voer `Export.exe` uit voor de lus of `Export.exe 160` voor de close-up. Render respectievelijk met `blender -b -P Tools/Preview.py -- loop 1440` of `blender -b -P Tools/Preview.py -- ride 1120`. De export overschrijft Coast.obj en Coast.mtl in de huidige map. Blender is niet vereist om te spelen.
 
-De losse tests controleren onder meer de geometrie, de zwevende platforms, de spelregels en de routes door beide banen. De Blender-export bevat alleen de procedurele onderdelen. De schermafbeelding bovenaan komt uit de speelbare Unreal-versie.
+De losse tests controleren onder meer de geometrie, de zwevende platforms, de spelregels en de routes door alle vier de banen. De Blender-export bevat alleen de procedurele onderdelen. De schermafbeelding bovenaan komt uit de speelbare Unreal-versie.
 
 [Visual Studio voor Unreal](https://dev.epicgames.com/documentation/en-us/unreal-engine/setting-up-visual-studio-development-environment-for-cplusplus-projects-in-unreal-engine?application_version=5.6) · [Path Tracer](https://dev.epicgames.com/documentation/en-us/unreal-engine/path-tracer-in-unreal-engine?application_version=5.6)

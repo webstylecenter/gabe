@@ -78,6 +78,13 @@ UProceduralMeshComponent* AGaleMode::Model(const Art::Mesh& Geometry,bool Water,
         bool Curtain=Water && C.rough>.15;
         Vertex.UV1=FVector2D(C.glow,Curtain ? 1. : 0.);
         Vertex.UV2=FVector2D(Source.p.x/52.,(Curtain ? Source.p.z : Source.p.y)/52.);
+        if(Water) Vertex.UV3=FVector2D(Source.u,Source.v);
+        if(Terrain && Terrain==Squall.Get())
+        {
+            Vertex.UV1=FVector2D(C.glow,C.metal);
+            Vertex.UV2=FVector2D(Source.p.x,Source.p.y);
+            Vertex.UV3=FVector2D(Source.p.z,0.);
+        }
         Section.SectionLocalBox+=Vertex.Position;
         Section.ProcVertexBuffer.Add(Vertex);
     }
@@ -95,12 +102,12 @@ void AGaleMode::BeginPlay()
     SetActorHiddenInGame(false);
     Surface=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/M_CoastStone.M_CoastStone"));
     if(!Surface) Surface=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/M_Solar.M_Solar"));
-    auto* Water=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/M_CoastWater.M_CoastWater"));
+    auto* Water=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/CoastArt/M_Breakers.M_Breakers"));
     if(!Water) Water=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/M_Tide.M_Tide"));
     if(Water) Tide=UMaterialInstanceDynamic::Create(Water,this);
     auto* Sky=NewObject<USkyAtmosphereComponent>(this);
     Sky->RegisterComponent();
-    auto* Sun=NewObject<UDirectionalLightComponent>(this);
+    Sun=NewObject<UDirectionalLightComponent>(this);
     Sun->SetMobility(EComponentMobility::Movable);
     Sun->SetWorldRotation(R(-32,-36,0));
     Sun->SetLightSourceAngle(1.65f);
@@ -108,11 +115,11 @@ void AGaleMode::BeginPlay()
     Sun->SetIntensity(12.f);
     Sun->SetLightColor(FLinearColor(1,.85f,.68f));
     Sun->RegisterComponent();
-    auto* Fill=NewObject<USkyLightComponent>(this);
+    Fill=NewObject<USkyLightComponent>(this);
     Fill->SetMobility(EComponentMobility::Movable);
     Fill->SetRealTimeCapture(true);
     Fill->RegisterComponent();
-    auto* Mist=NewObject<UExponentialHeightFogComponent>(this);
+    Mist=NewObject<UExponentialHeightFogComponent>(this);
     Mist->SetFogDensity(.086f);
     Mist->SetFogInscatteringColor(FLinearColor(.29f,.56f,.71f));
     Mist->SetFogMaxOpacity(.68f);
@@ -138,7 +145,12 @@ void AGaleMode::BeginPlay()
         PC->SetViewTarget(Camera);
         PC->SetInputMode(FInputModeGameOnly());
     }
-    LoadTrack(0);
+    int32 StartSlot=1;
+#if WITH_EDITOR
+    FParse::Value(FCommandLine::Get(),TEXT("GaleLevel="),StartSlot);
+#endif
+    Flashes=!FParse::Param(FCommandLine::Get(),TEXT("NoLightning"));
+    LoadTrack(FMath::Clamp(StartSlot,1,4)-1);
     if(!Surface || !Tide) Notice(TEXT("Missing materials. Check Output Log > LogPython."));
 }
 
@@ -150,13 +162,13 @@ void AGaleMode::Notice(const FString& Text)
 
 void AGaleMode::LoadTrack(int32 Slot)
 {
-    const TCHAR* Files[]={TEXT("Sunbreak.gale"),TEXT("Reef.gale"),TEXT("Custom.gale")};
-    const FString Location=Slot==2 ? FPaths::ProjectSavedDir() : FPaths::ProjectContentDir();
+    const TCHAR* Files[]={TEXT("Sunbreak.gale"),TEXT("Reef.gale"),TEXT("Amberwood.gale"),TEXT("Frostline.gale"),TEXT("Custom.gale")};
+    const FString Location=Slot==4 ? FPaths::ProjectSavedDir() : FPaths::ProjectContentDir();
     const FString Path=FPaths::Combine(Location,TEXT("Courses"),Files[Slot]);
     FString Data;
     if(!FFileHelper::LoadFileToString(Data,*Path))
     {
-        Notice(FString::Printf(TEXT("Missing %s/Courses/%s"),Slot==2 ? TEXT("Saved") : TEXT("Content"),Files[Slot]));
+        Notice(FString::Printf(TEXT("Missing %s/Courses/%s"),Slot==4 ? TEXT("Saved") : TEXT("Content"),Files[Slot]));
         return;
     }
     Gale::Course Course;
@@ -167,6 +179,7 @@ void AGaleMode::LoadTrack(int32 Slot)
         return;
     }
     Active=Slot;
+    Climate=Slot==4 ? 0 : Slot;
     if(Stage) Stage->Destroy();
     Stage=GetWorld()->SpawnActor<AActor>();
     auto* Root=NewObject<USceneComponent>(Stage.Get());
@@ -187,6 +200,7 @@ void AGaleMode::LoadTrack(int32 Slot)
         Run.z=Run.map.ground(Run.x);
     }
 #endif
+    ConfigureWeather();
     BuildCoast();
     Ready=true;
     Message.Reset();
@@ -251,6 +265,7 @@ void AGaleMode::DressCoast(const Gale::Art::Garden& Vista)
         AddGroup(FString(TEXT("grass_bermuda_01_grass_bermuda_01_"))+Type,6500);
 
     auto* Blades=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/CoastArt/M_SpringBlades.M_SpringBlades"));
+    if(Climate==2) Blades=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/CoastArt/M_AmberBlades.M_AmberBlades"));
     for(int32 I=Turf;I<Groups.Num();++I)
         if(Blades && Groups[I].Component) Groups[I].Component->SetMaterial(0,Blades);
     FRandomStream Stream(5187);
@@ -272,7 +287,7 @@ void AGaleMode::DressCoast(const Gale::Art::Garden& Vista)
         Place(Fern+Stream.RandRange(0,3),At(X,Ground+.16*Span,-43),
               V(Span,Span,.44*Span),R(0,Jitter(0,360),0));
     }
-    for(double X=-400;X<Course.finish+400;X+=Jitter(1.1,2.4))
+    for(double X=-400;Climate!=3 && X<Course.finish+400;X+=Jitter(1.1,2.4))
     {
         double H=Jitter(6,14);
         double Slope=FMath::RadiansToDegrees(std::atan((Course.ground(X+2)-Course.ground(X-2))*.25));
@@ -288,7 +303,7 @@ void AGaleMode::DressCoast(const Gale::Art::Garden& Vista)
         for(int32 I=0;I<3;++I)
             Place(Fern+Stream.RandRange(0,3),Base+At(Jitter(-16,16),8,12),V(72,66,34),R(0,Jitter(0,360),0));
     }
-    for(double X=-400;X<Course.finish+400;X+=Jitter(4,12))
+    for(double X=-400;Climate!=3 && X<Course.finish+400;X+=Jitter(4,12))
     {
         double Y=Jitter(-35,40);
         double H=Jitter(2,5);
@@ -310,9 +325,11 @@ void AGaleMode::DressCoast(const Gale::Art::Garden& Vista)
         Islands.island({X+196,Depth-108,-520},Jitter(125,233),H*.71);
     }
     auto* Moss=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/CoastArt/M_IslandMoss.M_IslandMoss"));
+    if(Climate==2) Moss=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/CoastArt/M_AmberRidge.M_AmberRidge"));
+    if(Climate==3) Moss=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/CoastArt/M_FrostRidge.M_FrostRidge"));
     Model(Islands.peaks,false,Moss);
     // Soft drifting sea spray at different depths, well behind the playable plane.
-    if(auto* Mist=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/CoastArt/M_SeaMist.M_SeaMist")))
+    if(auto* Spray=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/CoastArt/M_SeaMist.M_SeaMist")))
     {
         Art::Mesh Wisps;
         Wisps.mapped=true;
@@ -325,7 +342,18 @@ void AGaleMode::DressCoast(const Gale::Art::Garden& Vista)
             Wisps.vertices[K+1].u=Wisps.vertices[K+2].u=1;
             Wisps.vertices[K+2].v=Wisps.vertices[K+3].v=1;
         }
-        Model(Wisps,false,Mist)->SetCastShadow(false);
+        for(auto F:Course.falls)
+            for(int I=0;I<5;++I)
+            {
+                double Height=I<3 ? -400+I*29. : F.top-(F.top+418)*(.33+.38*(I-3));
+                Art::Vec P{F.x,545-F.width*1.15-92-I*6,Height};
+                Art::Vec A{F.width*(I<3?1.18:.81),0,0},B{0,0,I<3?95.:165.};
+                int K=int(Wisps.vertices.size());
+                Wisps.quad(P-A-B,P+A-B,P+A+B,P-A+B,Art::chalk);
+                Wisps.vertices[K+1].u=Wisps.vertices[K+2].u=1;
+                Wisps.vertices[K+2].v=Wisps.vertices[K+3].v=1;
+            }
+        Model(Wisps,false,Spray)->SetCastShadow(false);
     }
     // Independent rocky spurs break up the skyline in front of the distant peaks.
     for(double X=-4100;X<Course.finish+4200;X+=Jitter(950,1750))
@@ -335,12 +363,16 @@ void AGaleMode::DressCoast(const Gale::Art::Garden& Vista)
         Place(Ridge,At(X,-510+H*.5,-Depth),V(H*1.15,H*.87,H),R(Jitter(-17,17),Jitter(-28,28),Jitter(-7,7)));
         Place(Ridge,At(X+H*.41,-515+H*.34,-Depth+H*.13),V(H*.81,H*.5,H*.68),R(0,Jitter(-45,40),0));
     }
-    for(auto& G:Groups)
+    for(int32 Index=0;Index<Groups.Num();++Index)
+    {
+        auto& G=Groups[Index];
+        if(Climate==3 && Index>=Fern) continue;
         if(G.Component)
         {
             G.Component->AddInstances(G.Instances,false,false,false);
             G.Component->RegisterComponent();
         }
+    }
 }
 
 
@@ -350,13 +382,16 @@ void AGaleMode::BuildCoast()
     auto* Bark=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/CoastArt/M_palm_tree_bark.M_palm_tree_bark"));
     auto* Leaves=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/CoastArt/M_PalmFrond.M_PalmFrond"));
     auto* Mountain=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/CoastArt/M_aerial_grass_rock.M_aerial_grass_rock"));
+    if(Climate==3) Mountain=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/CoastArt/M_FrostRidge.M_FrostRidge"));
+    if(Climate==2) Mountain=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/CoastArt/M_AmberRidge.M_AmberRidge"));
+    if(Climate==2) Leaves=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/CoastArt/M_Maple.M_Maple"));
     auto AddPalms=[&](const Art::Garden& Garden)
     {
         if(!Garden.trunks.indices.empty()) Model(Garden.trunks,false,Bark);
         if(!Garden.fronds.indices.empty()) Model(Garden.fronds,false,Leaves);
     };
     {
-        Art::Garden Vista(26);
+        Art::Garden Vista(26,Climate);
         Vista.vista(Course);
         if(!Vista.m.indices.empty()) Model(Vista.m);
         Model(Vista.peaks,false,Mountain);
@@ -366,19 +401,24 @@ void AGaleMode::BuildCoast()
     {
         Art::Garden Sea(606);
         Sea.water(Course);
-        Model(Sea.m,true)->SetCastShadow(false);
+        auto* WaterMesh=Model(Sea.m,true);
+        WaterMesh->SetCastShadow(false);
+        WaterMesh->SetBoundsScale(1.15f);
     }
     {
         Art::Garden Track(377);
         Track.track(Course);
         Model(Track.m);
     }
-    auto* Lawn=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/CoastArt/M_SpringTurf.M_SpringTurf"));
+    const TCHAR* GroundAssets[]={TEXT("M_SpringTurf"),TEXT("M_RainTurf"),TEXT("M_AmberTrail"),TEXT("M_snow_02")};
+    FString LawnPath=FString::Printf(TEXT("/Game/CoastArt/%s.%s"),GroundAssets[Climate],GroundAssets[Climate]);
+    auto* Lawn=LoadObject<UMaterialInterface>(nullptr,*LawnPath);
     auto* Cliff=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/CoastArt/M_cliff_side.M_cliff_side"));
+    if(Climate==3) Cliff=Mountain;
     // Batch the coastline in 20.48 m chunks for independent view culling.
     for(int I=-512;I<Course.finish+400;I+=512)
     {
-        Art::Garden Part(unsigned(I+555));
+        Art::Garden Part(unsigned(I+555),Climate);
         Part.coast(Course,I,I+512);
         Model(Part.m);
         AddPalms(Part);
@@ -401,7 +441,7 @@ void AGaleMode::BuildCoast()
     }
     if(!Poles.indices.empty()) Model(Poles);
     auto Tuft=Art::grass();
-    for(int I=0;I<28;++I)
+    for(int I=0;I<(Climate>=2 ? 0 : 28);++I)
     {
         auto* Plant=Model(Tuft);
         Plant->SetCastShadow(false);
@@ -499,6 +539,17 @@ void AGaleMode::ShowMotes(double Time)
         Dot(P.Style,P.Start+P.Velocity*Age-At(0,.068*Age*Age),Size,
             P.Style==1 ? 4.8 : 1.65,FMath::RadiansToDegrees(std::atan2(P.Velocity.Z,P.Velocity.X)));
     }
+    if(Climate==1)
+    {
+        for(int I=0;I<62;++I)
+        {
+            double Phase=Time*5.+I*.618;
+            double Age=Phase-std::floor(Phase);
+            double X=Run.x+std::remainder(I*178.43+std::floor(Phase)*79.-Run.x,920.);
+            double Z=Run.map.ground(X)+1.+Age*(1.-Age)*15.;
+            Dot(2,At(X+Age*6,Z,37*std::sin(I*2.81)),(1.-Age)*1.12,2.4,46.-Age*88.);
+        }
+    }
     for(auto Fall:Run.map.falls)
     {
         if(std::abs(Run.x-Fall.x)>1450) continue;
@@ -507,8 +558,8 @@ void AGaleMode::ShowMotes(double Time)
             double U=std::fmod(J*.618+Time*(.6+.06*(J%6)),1.);
             double X=Fall.x+std::sin(J*1.72)*Fall.width*.49;
             double Y=-545+Fall.width*1.15+24;
-            Dot(2,At(X,Fall.top-9-U*U*(Fall.top+437),Y+58*U),3+J%5,1.9,90);
-            Dot(2,At(X+22*U,-431+U*(1-U)*237,Y+70+U*48),15*(1-U)+4,1,0);
+            Dot(2,At(X,Fall.top-9-U*U*(Fall.top+437),Y+58*U),1.+J%3,2.4,90);
+            Dot(2,At(X+22*U,-431+U*(1-U)*237,Y+70+U*48),6*(1-U)+1,1,0);
         }
     }
     for(int I=0;I<3;++I)
@@ -530,8 +581,16 @@ void AGaleMode::Tick(float Seconds)
     auto Tap=[PC](FKey Key){return PC->WasInputKeyJustPressed(Key);};
     if(Tap(EKeys::One)) {LoadTrack(0);return;}
     if(Tap(EKeys::Two)) {LoadTrack(1);return;}
-    if(Tap(EKeys::L)) {LoadTrack(2);return;}
-    if(Tap(EKeys::Gamepad_RightShoulder)) {LoadTrack(Active==0 ? 1 : 0);return;}
+    if(Tap(EKeys::Three)) {LoadTrack(2);return;}
+    if(Tap(EKeys::Four)) {LoadTrack(3);return;}
+    if(Tap(EKeys::L)) {LoadTrack(4);return;}
+    if(Tap(EKeys::F))
+    {
+        Flashes=!Flashes;
+        Notice(Flashes ? TEXT("Lightning on") : TEXT("Lightning off"));
+        if(!Flashes && Bolt) {Bolt->SetVisibility(false);Sun->SetIntensity(1.6f);}
+    }
+    if(Tap(EKeys::Gamepad_RightShoulder)) {LoadTrack(Active>=3 ? 0 : Active+1);return;}
     if(!Ready) return;
     if(Tap(EKeys::R) || Tap(EKeys::Gamepad_Special_Right))
     {
@@ -584,7 +643,7 @@ void AGaleMode::Present(float Seconds)
     auto& Course=Run.map;
     double Lerp=Run.won ? 1 : Debt;
     double T=std::max(0.,Run.ticks-1+Lerp)/60.;
-    if(Tide) Tide->SetScalarParameterValue(TEXT("Seconds"),float(T));
+
     V Position=At(Run.x,Run.z);
     double Tilt=Run.tilt,Spin=Run.rotation;
     if(Seconds && V::Dist(Position,Previous)<32*Unit)
@@ -607,12 +666,12 @@ void AGaleMode::Present(float Seconds)
     Shell->SetRelativeLocationAndRotation(Center,R(Pitch-Spin,0,0));
     for(auto& Fan:Fans)
         if(std::abs(Fan->GetRelativeLocation().X-Position.X)<1900*Unit)
-            Fan->SetRelativeRotation(R(31*T+Fan->GetRelativeLocation().X*.05,0,0));
+            Fan->SetRelativeRotation(R((Climate==1 ? 118. : 31.)*T+Fan->GetRelativeLocation().X*.05,0,0));
     for(int I=0;I<Reeds.Num();++I)
     {
         double X=(std::floor(Run.x/70)+I-14)*70+22;
         double Bank=FMath::RadiansToDegrees(std::atan((Course.ground(X+5)-Course.ground(X-5))*.1));
-        Reeds[I]->SetRelativeLocationAndRotation(At(X,Course.ground(X)-7,39),R(Bank+5*std::sin(2.4*T+.05*X),0,0));
+        Reeds[I]->SetRelativeLocationAndRotation(At(X,Course.ground(X)-7,39),R(Bank+(Climate==1 ? 22 : 5)*std::sin(2.4*T+.05*X),0,0));
     }
     int Count=0;
     auto Token=[&](double X,double Z,double A)
@@ -658,6 +717,7 @@ void AGaleMode::Present(float Seconds)
     if(!Seconds || V::Dist(Pos,Target)>Unit*800) Pos=Target;
     else Pos=FMath::VInterpTo(Pos,Target,Seconds,9.f);
     Camera->SetActorLocationAndRotation(Pos,R(-8,-90,0));
+    UpdateWeather(T,Pos);
 }
 
 void AGaleHUD::DrawHUD()

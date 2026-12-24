@@ -173,3 +173,14 @@ if not lib.does_asset_exist(root+'/SM_mountainside_mountainside_LOD0'):
     import_model('mountainside','8k')
 material('aerial_grass_rock','IslandMoss',(.52,1.5,.51))
 sea_mist()
+
+# Seasonal ground and animated water. Texture sources use the same naming as above.
+material('snow_02')
+material('brown_mud_leaves_01')
+material('brown_mud_leaves_01','AmberTrail',(2.5,1.35,.6))
+material('grass_bermuda_01','AmberBlades',(2.2,.78,.26))
+material('leafy_grass','RainTurf',(.20,.68,.25))
+material('aerial_grass_rock','AmberRidge',(1.72,.76,.32))
+material('aerial_grass_rock','FrostRidge',(1.96,2.52,3.55))
+import runpy
+runpy.run_path(str(Path(u.Paths.convert_relative_path_to_full(u.Paths.project_dir())) / 'Tools/Weather.py'))

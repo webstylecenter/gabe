@@ -265,13 +265,115 @@ struct Garden
 {
     Mesh m;
     std::mt19937 engine;
-    explicit Garden(unsigned seed) : engine(seed) { trunks.mapped=fronds.mapped=peaks.mapped=true; }
+    int season;
+    explicit Garden(unsigned seed,int climate=0) : engine(seed),season(climate) { trunks.mapped=fronds.mapped=peaks.mapped=true; }
     double randIn(double a,double b) { return a+(b-a)*engine()/engine.max(); }
     // Bark and fronds use their own UVs and shading models.
     Mesh trunks,fronds,peaks;
+    // Broadleaf branches and snow-laden conifers share the course's tree anchors.
+    void tree(Vec base,double h)
+    {
+        if(season<2) { palm(base,h); return; }
+        Vec top=base+up*h;
+        m.tube(base,top,h*.037,h*.008,bark,14);
+        if(season==3)
+        {
+            for(int tier=0;tier<16;++tier)
+            {
+                double t=tier/15.,length=h*(.25-.212*t);
+                Vec p=base+up*h*(.21+.811*t);
+                for(int j=0;j<8;++j)
+                {
+                    Vec d=radial(j*2.4+tier*1.17);
+                    Vec side=d.cross(up);
+                    Vec reach=d*(length*randIn(.72,1.22))-up*length*randIn(.25,.55);
+                    Paint needles=Paint{0x144438}.tint(randIn(.68,1.3));
+                    Paint snow=Paint{0xdfedff,.84}.tint(randIn(.82,1.));
+                    for(int step=0;step<6;++step)
+                    {
+                        double u=step/6.;
+                        Vec a=p+reach*u+up*(length*.23*u*(1-u));
+                        Vec b=a+reach*.22;
+                        for(double sign:{-1.,1.})
+                        {
+                            Vec twig=side*(sign*length*(1.-u)*randIn(.15,.38))+reach*.24;
+                            Vec point=a+twig-up*(length*randIn(.08,.27));
+                            m.quad(a,b,point+reach*.04,point,needles);
+                            if(randIn(0,1)<.83)
+                                m.quad(a+up*1.3,b+up*1.25,point+reach*.04+up*.5,point+up*.5,snow);
+                        }
+                    }
+                }
+            }
+            return;
+        }
+        constexpr Paint colors[]={{0xb73d18},{0xfca429},{0x992412},{0xd56d19}};
+        int hue=int(engine()%4);
+        for(int j=0;j<17;++j)
+        {
+            double t=j/17.,w=h*randIn(.094,.164);
+            Vec dir=radial(2.4*j);
+            Vec root=base+up*h*(.3+t*.52);
+            Vec end=root+dir*h*(.26-.17*t)+up*h*randIn(.17,.28);
+            m.tube(root,end,h*.014,h*.004,bark,6);
+            Paint shade=colors[(hue+(j%4==0))%4];
+            for(int k=0;k<6;++k)
+            {
+                Vec center=end+radial(k*2.4)*w*.68+up*w*randIn(-.51,.64);
+                for(int n=0;n<6;++n)
+                {
+                    Vec a=center+radial(n*2.4)*w*.36+up*w*randIn(-.46,.48);
+                    Vec span=radial(n*2.4+.41)*w*randIn(.58,.93);
+                    Vec lift=(up+radial(n*2.4+1.98)*randIn(-.83,.83))*w*.68;
+                    int first=int(fronds.vertices.size());
+                    fronds.quad(a-span-lift,a+span-lift,a+span+lift,a-span+lift,shade.tint(randIn(.76,1.12)));
+                    fronds.vertices[first+1].u=fronds.vertices[first+2].u=1.;
+                    fronds.vertices[first+2].v=fronds.vertices[first+3].v=1.;
+                }
+            }
+        }
+    }
+
+    void precipitation()
+    {
+        m.mapped=true;
+        const int count=season==1 ? 19000 : season==3 ? 6200 : 720;
+        for(int j=0;j<count;++j)
+        {
+            Vec p{randIn(-1175,1175),randIn(-205,1170),randIn(-585,585)};
+            Paint id{0xffffff,.5,randIn(0,1),randIn(0,1)};
+            int k=int(m.vertices.size());
+            // Thin base geometry is expanded by the weather vertex shader.
+            m.quad(p-right*.03-up*.03,p+right*.03-up*.03,p+right*.03+up*.03,p-right*.03+up*.03,id);
+            m.vertices[k+1].u=m.vertices[k+2].u=1;
+            m.vertices[k+2].v=m.vertices[k+3].v=1;
+        }
+    }
+
+    void lightning()
+    {
+        Vec p{-145,0,810};
+        for(int j=0;j<44;++j)
+        {
+            Vec q=p+Vec{randIn(-36,46),0,-31};
+            m.beam(p,q,3,randIn(2.5,5.4),chalk);
+            if(j%5==1)
+            {
+                Vec tip=p;
+                for(int k=0;k<7;++k)
+                {
+                    Vec next=tip+Vec{(j%2?1.:-1.)*randIn(-8,45),0,-randIn(12,39)};
+                    m.beam(tip,next,1,2.4-.31*k,chalk);
+                    tip=next;
+                }
+            }
+            p=q;
+        }
+    }
+
     void palm(Vec base,double h)
     {
-        const double lean=randIn(-.28,.28),bend=randIn(-.12,.12);
+        const double lean=season==1 ? randIn(.26,.45) : randIn(-.28,.28),bend=randIn(-.12,.12);
         auto trunk=[&](double t){return base+Vec{h*(lean*t*t+bend*std::sin(t*3.14)),h*.05*t*t,h*t};};
         constexpr int sides=20;
         for(int i=0;i<=52;++i)
@@ -395,14 +497,17 @@ struct Garden
             double shade=1+.07*std::sin(x*.048)+.04*std::sin(x*.017);
             constexpr Paint soil[]={{0x67ad25,.85},{0x315e1f,.93},{0x5c392a,.94},{0x946043,.86}};
             for(int i=0;i<4;++i)
-                m.quad(bankEdge(p,i+1),bankEdge(q,i+1),bankEdge(q,i),bankEdge(p,i),soil[i].tint(shade));
-            if(x%112==0 && std::abs(x)>48 && randIn(0,1)<.46)
+                {
+                    Paint top=season==3 ? Paint{0xe3f6ff,.83} : season==2 ? Paint{0xb65a1d} : soil[i];
+                    m.quad(bankEdge(p,i+1),bankEdge(q,i+1),bankEdge(q,i),bankEdge(p,i),(i<2?top:soil[i]).tint(shade));
+                }
+            if(season<2 && x%112==0 && std::abs(x)>48 && randIn(0,1)<.46)
             {
                 double offset=randIn(-23,23);
                 bloom({x+offset,randIn(22,46),map.ground(x+offset)-3},randIn(13,34));
             }
-            if(x==96 || (x!=0 && x%352==0 && randIn(0,1)<.77 && x!=3168))
-                palm({x*1.,74,a-29},randIn(140,224));
+            if(season>=2 ? x%208==0 : (x==96 || (x!=0 && x%352==0 && randIn(0,1)<.77 && x!=3168)))
+                tree({x*1.,season>=2 ? 110. : 74.,a-29},randIn(150,233));
         }
     }
     // Shared border coordinates keep the cliff continuous between culling chunks.
@@ -598,7 +703,7 @@ struct Garden
             for(int j:{-1,1})
             {
                 Vec p=high+right*(f.width*.7*j)+front*f.width*.52;
-                palm(p,randIn(102,167));
+                tree(p,randIn(102,167));
                 ledges.push_back(p);
             }
         }
@@ -608,17 +713,25 @@ struct Garden
     void water(const Course& map)
     {
         constexpr int cols=138;
-        int rows=int((map.finish+12800)/84);
+        int rows=int((map.finish+12800)/54);
         int start=int(m.vertices.size());
         for(int i=0;i<=rows;++i)
             for(int j=0;j<cols;++j)
             {
-                double x=-6400+84*i,y=-620+51*j;
+                double x=-6400+54*i,y=-620+51*j;
                 double z=-441+3*std::sin(.015*x+.03*y)+1.4*std::cos(.028*x-.063*y);
                 Vec n{-.045*std::cos(.015*x+.03*y)+.0392*std::sin(.028*x-.063*y),
                       -.09*std::cos(.015*x+.03*y)-.0882*std::sin(.028*x-.063*y),1};
                 double shallows=.94+.21*std::sin(.003*x+.007*y)+.11*std::cos(.008*x-.013*y);
-                m.vertex({x,y,z},n.unit(),lagoon.tint(shallows));
+                int waterIndex=m.vertex({x,y,z},n.unit(),lagoon.tint(shallows));
+                double distance=2;
+                for(auto f:map.falls)
+                {
+                    double dx=std::max(0.,std::abs(x-f.x)-.44*f.width);
+                    double dy=y-(545-f.width*1.15-64);
+                    distance=std::min(distance,std::hypot(dx,dy)/128.);
+                }
+                m.vertices[waterIndex].v=distance;
                 if(i && j)
                 {
                     int k=start+i*cols+j;
@@ -628,24 +741,27 @@ struct Garden
             }
         for(auto f:map.falls)
         {
-            for(int j=0;j<26;++j)
-            {
-                double stripe=f.width/26,x=f.x-f.width*.5+j*stripe;
-                Vec p{x,545-f.width*1.15+randIn(-9,9),f.top+7};
-                Paint stream=Paint{0x569baf,.23,0,.015}.tint(randIn(.79,1.21));
-                Vec previous=p+Vec{0,85,0};
-                for(int k=0;k<=14;++k)
+            // The lip rolls over the rock, then height follows free-fall time squared.
+            // Each column shares vertices with its neighbours, avoiding overlapping strips.
+            constexpr int bands=56,steps=38;
+            for(int k=0;k<=steps;++k)
+                for(int j=0;j<=bands;++j)
                 {
-                    double t=k/14.;
-                    double spread=1.+.14*t*t;
-                    Vec now=p+Vec{(x-f.x)*(spread-1)+1.4*std::sin(j+7*t),-58*t,-(f.top+456)*t*t};
-                    Vec offset=right*(stripe*1.55*spread);
-                    m.quad(now,now+offset,previous+offset,previous,stream);
-                    previous=now;
+                    double u=double(j)/bands,t=double(k)/steps;
+                    double x=f.x+(u-.5)*f.width*(1.+.21*t*t);
+                    double flutes=3*std::sin(u*59)+1.4*std::sin(u*123+3*t);
+                    double y=545-f.width*1.15+72*std::exp(-21*t)-64*t+flutes;
+                    double z=f.top+8-(f.top+474)*t*t;
+                    Vec normal=Vec{1.3*std::cos(u*59),-1,(1512*std::exp(-21*t)+64)/(1+2*t*(f.top+474))}.unit();
+                    int v=m.vertex({x,y,z},normal,Paint{0x529cb1,.24});
+                    m.vertices[v].u=u;
+                    m.vertices[v].v=t;
+                    if(j && k)
+                    {
+                        int q=v-bands-2;
+                        m.tri(q,v-1,q+1);m.tri(v-1,v,q+1);
+                    }
                 }
-                m.oval(previous+up*21,{randIn(12,40),31,randIn(18,53)},foam,8,6);
-                if(j%2==0) m.oval(p,{12,12,7},foam,7,4);
-            }
         }
     }
 };
