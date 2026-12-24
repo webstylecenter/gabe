@@ -1,0 +1,157 @@
+#pragma once
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <sstream>
+#include <string>
+#include <vector>
+
+namespace Gale
+{
+constexpr double tau=6.283185307179586;
+struct Point { double x=0, z=0; };
+struct Shelf { double left, right, z; };
+struct Loop { double x, radius; };
+struct Fall { double x, top, width; };
+
+// Same file reader in the game and the headless tests. Only commit a valid course.
+struct Course
+{
+    std::string name;
+    double finish=0, beacon=0;
+    std::vector<Point> profile, trail;
+    std::vector<Shelf> shelves;
+    std::vector<Loop> loops;
+    std::vector<Fall> falls;
+    std::vector<double> pads, boosts, guards;
+
+    double ground(double x) const
+    {
+        auto b=std::upper_bound(profile.begin(),profile.end(),x,
+            [](double at, Point p){ return at<p.x; });
+        if(b==profile.begin()) return b->z;
+        Point a=*(b-1);
+        if(b==profile.end()) return a.z;
+        double t=(x-a.x)/(b->x-a.x);
+        return a.z+(b->z-a.z)*t*t*(3-2*t);
+    }
+
+    double angle(double x) const
+    {
+        return std::atan((ground(x+1)-ground(x-1))*.5);
+    }
+
+    Point arc(Loop l,double a,double offset=0) const
+    {
+        return {l.x+(l.radius-offset)*std::sin(a),
+                ground(l.x)+l.radius-(l.radius-offset)*std::cos(a)};
+    }
+
+    void makeTrail()
+    {
+        trail.clear();
+        for(int i=0;110+460*i+160<finish;++i)
+        {
+            double start=110+460*i;
+            bool skip=false;
+            for(auto l:loops) if(std::abs(l.x-start-80)<l.radius+80) skip=true;
+            if(skip) continue;
+            for(int j=0;j<5;++j)
+            {
+                double x=start+40*j;
+                trail.push_back({x,ground(x)+18+(i%3==1 ? 17.*j*(4-j) : 0.)});
+            }
+        }
+        for(auto s:shelves)
+            for(double x=s.left+30;x<s.right-12;x+=44) trail.push_back({x,s.z+18});
+        for(auto l:loops)
+            for(int i=1;i<20;++i) trail.push_back(arc(l,tau*i/20,17));
+        std::sort(trail.begin(),trail.end(),[](Point a,Point b){return a.x<b.x;});
+    }
+
+    std::string validate() const
+    {
+        if(name.empty() || name.size()>32 || name.find_first_not_of(
+            "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 -")!=std::string::npos)
+            return "Name: use 1-32 letters, digits, spaces or dashes";
+        if(finish<1200 || finish>20000 || beacon<150 || beacon>finish-150)
+            return "Invalid finish or checkpoint";
+        if(profile.size()<2 || profile.size()>140 || profile.front().x> -200 ||
+           profile.front().x< -600 || profile.back().x<finish+200 || profile.back().x>finish+600)
+            return "Extend the ground 200-600 units before start and after finish";
+        for(size_t i=0;i<profile.size();++i)
+        {
+            if(profile[i].z< -410 || profile[i].z>420 ||
+               (i && profile[i].x-profile[i-1].x<60)) return "Ground height or spacing out of range";
+        }
+        if(loops.size()>12 || pads.size()>36 || boosts.size()>36 || guards.size()>72 ||
+           shelves.size()>64 || falls.size()>20) return "Too many objects";
+        for(auto const* items:{&pads,&guards,&boosts})
+            for(double x:*items) if(x<60 || x>finish-60) return "Object outside course";
+        for(auto s:shelves)
+        {
+            if(s.left<0 || s.right>finish || s.right-s.left<64 || s.right-s.left>1100 ||
+               s.z>680) return "Invalid platform";
+            for(double x=s.left;x<=s.right;x+=8)
+                if(s.z<ground(x)+48) return "Platform too close to ground";
+            if(s.z<ground(s.right)+48) return "Platform too close to ground";
+        }
+        for(size_t i=0;i<loops.size();++i)
+        {
+            auto l=loops[i];
+            if(l.radius<90 || l.radius>180 || l.x<l.radius+100 || l.x>finish-l.radius-100)
+                return "Invalid loop radius or position";
+            for(double x=l.x-l.radius-12;x<=l.x+l.radius+12;x+=4)
+                if(std::abs(ground(x)-ground(l.x))>.01) return "Loop needs flat ground";
+            for(size_t j=0;j<i;++j)
+                if(std::abs(l.x-loops[j].x)<l.radius+loops[j].radius+60) return "Loops overlap";
+        }
+        for(auto f:falls)
+            if(f.x<0 || f.x>finish || f.top< -100 || f.top>780 || f.width<48 || f.width>420)
+                return "Invalid waterfall";
+        return {};
+    }
+
+    static std::string read(const std::string& data,Course& out)
+    {
+        if(data.size()>65536) return "Course exceeds 64 KiB";
+        Course c;
+        std::istringstream input(data);
+        std::string line;
+        int lineNo=0;
+        bool named=false,ended=false,marked=false;
+        while(std::getline(input,line))
+        {
+            ++lineNo;
+            if(!line.empty() && line.back()=='\r') line.pop_back();
+            std::istringstream row(line);
+            std::string key,extra;
+            if(!(row>>key) || key.front()=='#') continue;
+            std::string bad="Invalid line "+std::to_string(lineNo);
+            if(key=="name" && !named)
+            {
+                named=true;
+                std::getline(row>>std::ws,c.name);
+                continue;
+            }
+            double a=0,b=0,d=0;
+            if(!(row>>a)) return bad;
+            if(key=="finish" && !ended) { c.finish=a; ended=true; }
+            else if(key=="beacon" && !marked) { c.beacon=a; marked=true; }
+            else if(key=="drone") c.guards.push_back(a);
+            else if(key=="boost") c.boosts.push_back(a);
+            else if(key=="spring") c.pads.push_back(a);
+            else if(key=="ground" && row>>b) c.profile.push_back({a,b});
+            else if(key=="loop" && row>>b) c.loops.push_back({a,b});
+            else if(key=="shelf" && row>>b>>d) c.shelves.push_back({a,b,d});
+            else if(key=="fall" && row>>b>>d) c.falls.push_back({a,b,d});
+            else return bad;
+            if(!std::isfinite(a) || !std::isfinite(b) || !std::isfinite(d) || row>>extra) return bad;
+        }
+        if(auto error=c.validate();!error.empty()) return error;
+        c.makeTrail();
+        out=std::move(c);
+        return {};
+    }
+};
+}

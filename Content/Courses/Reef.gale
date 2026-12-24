@@ -1,0 +1,31 @@
+name Tideglass Run
+finish 4670
+beacon 2270
+ground -340 120
+ground 370 120
+ground 1060 -240
+ground 1900 -240
+ground 2200 -64
+ground 2400 -64
+ground 2700 -190
+ground 3000 -190
+ground 3320 -300
+ground 4090 -300
+ground 4530 50
+ground 5000 50
+loop 1470 160
+loop 3710 136
+boost 1150
+boost 3410
+spring 2380
+shelf 2490 2870 130
+shelf 2930 3250 190
+shelf 3320 3540 130
+drone 610
+drone 2070
+drone 2970
+drone 4290
+fall 760 311 210
+fall 2170 370 140
+fall 3300 310 175
+fall 4380 250 120

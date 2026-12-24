@@ -1,0 +1,69 @@
+name Sunbreak Coast
+finish 11840
+beacon 5780
+ground -360 40
+ground 420 40
+ground 900 -110
+ground 1160 -110
+ground 1520 15
+ground 1840 15
+ground 2520 -310
+ground 3300 -310
+ground 3740 -84
+ground 3980 -84
+ground 4390 -202
+ground 4670 -202
+ground 5140 88
+ground 5340 88
+ground 5600 24
+ground 5960 24
+ground 6540 -308
+ground 7220 -308
+ground 7550 -120
+ground 8020 -120
+ground 8500 -276
+ground 8770 -276
+ground 9200 16
+ground 9560 16
+ground 10050 -235
+ground 10800 -235
+ground 11300 64
+ground 12160 64
+loop 2900 144
+loop 6880 122
+loop 10400 159
+boost 2600
+boost 6610
+boost 10110
+spring 934
+spring 4000
+spring 7860
+shelf 1130 1490 112
+shelf 1540 1900 155
+shelf 1970 2260 215
+shelf 2350 2560 136
+shelf 4150 4450 96
+shelf 4510 4800 159
+shelf 4880 5250 232
+shelf 5350 5650 147
+shelf 8030 8350 75
+shelf 8390 8780 133
+shelf 8840 9100 205
+shelf 9170 9640 170
+shelf 9770 9980 64
+drone 517
+drone 1590
+drone 3500
+drone 4560
+drone 5530
+drone 7460
+drone 8600
+drone 9350
+drone 11220
+fall 790 300 145
+fall 3190 18 174
+fall 4410 353 200
+fall 6990 155 124
+fall 8150 300 228
+fall 9600 412 120
+fall 10620 210 162

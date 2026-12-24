@@ -1,0 +1,706 @@
+#include "GaleMode.h"
+#include "Studio.h"
+#include "Camera/CameraActor.h"
+#include "Camera/CameraComponent.h"
+#include "Components/DirectionalLightComponent.h"
+#include "Components/SkyAtmosphereComponent.h"
+#include "Components/SkyLightComponent.h"
+#include "Components/ExponentialHeightFogComponent.h"
+#include "Components/InstancedStaticMeshComponent.h"
+#include "Engine/Canvas.h"
+#include "Engine/Engine.h"
+#include "Engine/StaticMesh.h"
+#include "Engine/World.h"
+#include "GameFramework/PlayerController.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "Materials/MaterialInterface.h"
+#include "Misc/FileHelper.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
+#include "Misc/Paths.h"
+#include "Modules/ModuleManager.h"
+#include "InputCoreTypes.h"
+#include "ProceduralMeshComponent.h"
+
+IMPLEMENT_PRIMARY_GAME_MODULE(FDefaultGameModuleImpl, Gale, "Gale");
+
+namespace
+{
+using V=FVector;
+using R=FRotator;
+namespace Art=Gale::Art;
+constexpr double Unit=4;
+V At(double X,double Z,double Depth=0) { return V(X,Depth,Z)*Unit; }
+V FromArt(Art::Vec A) { return V(A.x,-A.y,A.z); }
+constexpr int32 Capacity=128;
+}
+
+AGaleMode::AGaleMode()
+{
+    PrimaryActorTick.bCanEverTick=true;
+    PrimaryActorTick.bStartWithTickEnabled=true;
+    DefaultPawnClass=nullptr;
+    HUDClass=AGaleHUD::StaticClass();
+}
+
+UProceduralMeshComponent* AGaleMode::Model(const Art::Mesh& Geometry,bool Water,UMaterialInterface* Terrain,bool Horizontal)
+{
+    auto* Part=NewObject<UProceduralMeshComponent>(Stage.Get());
+    Part->SetupAttachment(Stage->GetRootComponent());
+    Part->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    Part->SetCanEverAffectNavigation(false);
+    FProcMeshSection Section;
+    Section.bEnableCollision=false;
+    Section.ProcVertexBuffer.Reserve(int32(Geometry.vertices.size()));
+    for(auto& Source:Geometry.vertices)
+    {
+        FProcMeshVertex Vertex;
+        Vertex.UV3=FVector2D(Source.p.z/52.,0.);
+        Vertex.Position=FromArt(Source.p)*Unit;
+        Vertex.Normal=FromArt(Source.n);
+        if(Vertex.Normal.IsNearlyZero()) Vertex.Normal=V::UpVector;
+        V Tangent=V::CrossProduct(FMath::Abs(Vertex.Normal.Z)>.97 ? V::RightVector : V::UpVector,Vertex.Normal);
+        Vertex.Tangent=FProcMeshTangent(Tangent.GetSafeNormal(),false);
+        auto C=Source.paint;
+        Vertex.Color=FColor(uint8(C.rgb>>16),uint8(C.rgb>>8),uint8(C.rgb),255);
+        Vertex.UV0=FVector2D(C.rough,C.metal);
+        if(Geometry.mapped)
+        {
+            Vertex.UV0=FVector2D(Source.u,Source.v);
+            Vertex.Tangent=FProcMeshTangent((-Tangent).GetSafeNormal(),true);
+        }
+        else if(Terrain)
+        {
+            Vertex.UV0=Horizontal ? FVector2D(Source.p.x/88.,-Source.p.y/88.)
+                                  : FVector2D(Source.p.x/325.,-Source.p.z/325.);
+            Vertex.Tangent=FProcMeshTangent((V::ForwardVector-Vertex.Normal*Vertex.Normal.X).GetSafeNormal(),false);
+        }
+        bool Curtain=Water && C.rough>.15;
+        Vertex.UV1=FVector2D(C.glow,Curtain ? 1. : 0.);
+        Vertex.UV2=FVector2D(Source.p.x/52.,(Curtain ? Source.p.z : Source.p.y)/52.);
+        Section.SectionLocalBox+=Vertex.Position;
+        Section.ProcVertexBuffer.Add(Vertex);
+    }
+    Section.ProcIndexBuffer.Reserve(int32(Geometry.indices.size()));
+    for(int I:Geometry.indices) Section.ProcIndexBuffer.Add(uint32(I));
+    Part->SetMaterial(0,Terrain ? Terrain : (Water && Tide ? static_cast<UMaterialInterface*>(Tide.Get()) : Surface.Get()));
+    Part->SetProcMeshSection(0,Section);
+    Part->RegisterComponent();
+    return Part;
+}
+
+void AGaleMode::BeginPlay()
+{
+    Super::BeginPlay();
+    SetActorHiddenInGame(false);
+    Surface=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/M_CoastStone.M_CoastStone"));
+    if(!Surface) Surface=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/M_Solar.M_Solar"));
+    auto* Water=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/M_CoastWater.M_CoastWater"));
+    if(!Water) Water=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/M_Tide.M_Tide"));
+    if(Water) Tide=UMaterialInstanceDynamic::Create(Water,this);
+    auto* Sky=NewObject<USkyAtmosphereComponent>(this);
+    Sky->RegisterComponent();
+    auto* Sun=NewObject<UDirectionalLightComponent>(this);
+    Sun->SetMobility(EComponentMobility::Movable);
+    Sun->SetWorldRotation(R(-32,-36,0));
+    Sun->SetLightSourceAngle(1.65f);
+    Sun->SetAtmosphereSunLight(true);
+    Sun->SetIntensity(12.f);
+    Sun->SetLightColor(FLinearColor(1,.85f,.68f));
+    Sun->RegisterComponent();
+    auto* Fill=NewObject<USkyLightComponent>(this);
+    Fill->SetMobility(EComponentMobility::Movable);
+    Fill->SetRealTimeCapture(true);
+    Fill->RegisterComponent();
+    auto* Mist=NewObject<UExponentialHeightFogComponent>(this);
+    Mist->SetFogDensity(.086f);
+    Mist->SetFogInscatteringColor(FLinearColor(.29f,.56f,.71f));
+    Mist->SetFogMaxOpacity(.68f);
+    Mist->SetSecondFogDensity(.067f);
+    Mist->SetSecondFogHeightOffset(-1590.f);
+    Mist->SetSecondFogHeightFalloff(.85f);
+    Mist->SetFogHeightFalloff(.095f);
+    Mist->SetStartDistance(3550.f);
+    Mist->RegisterComponent();
+    Camera=GetWorld()->SpawnActor<ACameraActor>();
+    Camera->GetCameraComponent()->SetFieldOfView(67);
+    auto& Grade=Camera->GetCameraComponent()->PostProcessSettings;
+    Grade.bOverride_AutoExposureBias=true;
+    Grade.AutoExposureBias=-.35f;
+    Grade.bOverride_BloomIntensity=true;
+    Grade.BloomIntensity=.24f;
+    Grade.bOverride_ColorSaturation=true;
+    Grade.ColorSaturation=FVector4(1.,1.,1.,1.04);
+    if(auto* PC=GetWorld()->GetFirstPlayerController())
+    {
+        AddTickPrerequisiteActor(PC);
+        PC->bAutoManageActiveCameraTarget=false;
+        PC->SetViewTarget(Camera);
+        PC->SetInputMode(FInputModeGameOnly());
+    }
+    LoadTrack(0);
+    if(!Surface || !Tide) Notice(TEXT("Missing materials. Check Output Log > LogPython."));
+}
+
+void AGaleMode::Notice(const FString& Text)
+{
+    Message=Text;
+    MessageUntil=GetWorld()->GetTimeSeconds()+4;
+}
+
+void AGaleMode::LoadTrack(int32 Slot)
+{
+    const TCHAR* Files[]={TEXT("Sunbreak.gale"),TEXT("Reef.gale"),TEXT("Custom.gale")};
+    const FString Location=Slot==2 ? FPaths::ProjectSavedDir() : FPaths::ProjectContentDir();
+    const FString Path=FPaths::Combine(Location,TEXT("Courses"),Files[Slot]);
+    FString Data;
+    if(!FFileHelper::LoadFileToString(Data,*Path))
+    {
+        Notice(FString::Printf(TEXT("Missing %s/Courses/%s"),Slot==2 ? TEXT("Saved") : TEXT("Content"),Files[Slot]));
+        return;
+    }
+    Gale::Course Course;
+    std::string Error=Gale::Course::read(TCHAR_TO_UTF8(*Data),Course);
+    if(!Error.empty())
+    {
+        Notice(UTF8_TO_TCHAR(Error.c_str()));
+        return;
+    }
+    Active=Slot;
+    if(Stage) Stage->Destroy();
+    Stage=GetWorld()->SpawnActor<AActor>();
+    auto* Root=NewObject<USceneComponent>(Stage.Get());
+    Stage->SetRootComponent(Root);
+    Root->RegisterComponent();
+    Fans.Reset();
+    Guards.Reset();
+    Reeds.Reset();
+    RingPool.Reset();
+    Particles.Reset();
+    Run.start(std::move(Course));
+#if WITH_EDITOR
+    // Reproducible camera checks in UnrealEditor -game, in course units.
+    int32 ReviewX=0;
+    if(FParse::Value(FCommandLine::Get(),TEXT("GaleView="),ReviewX))
+    {
+        Run.x=std::clamp(double(ReviewX),0.,double(Run.map.finish));
+        Run.z=Run.map.ground(Run.x);
+    }
+#endif
+    BuildCoast();
+    Ready=true;
+    Message.Reset();
+    ResetView();
+}
+
+void AGaleMode::ResetView()
+{
+    Frozen=Pending=false;
+    Debt=PreviousAngle=PreviousSpin=AfterGoal=0;
+    Previous=At(Run.x,Run.z);
+    Motes.Reset();
+    Dice.Reset();
+    Present(0);
+}
+
+void AGaleMode::DressCoast(const Gale::Art::Garden& Vista)
+{
+    // One instance buffer per scan. FBX variants have different authored pivots.
+    struct Group
+    {
+        UInstancedStaticMeshComponent* Component=nullptr;
+        V Size,Center;
+        TArray<FTransform> Instances;
+    };
+    TArray<Group> Groups;
+    auto AddGroup=[&](const FString& Name,int32 Distance)
+    {
+        int32 Index=Groups.AddDefaulted();
+        auto& G=Groups[Index];
+        FString Path=TEXT("/Game/CoastArt/SM_")+Name+TEXT(".SM_")+Name;
+        UStaticMesh* Mesh=LoadObject<UStaticMesh>(nullptr,*Path);
+        if(!Mesh) return Index;
+        auto* Part=NewObject<UInstancedStaticMeshComponent>(Stage.Get());
+        Part->SetupAttachment(Stage->GetRootComponent());
+        Part->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        Part->SetCanEverAffectNavigation(false);
+        Part->SetStaticMesh(Mesh);
+        Part->SetCullDistances(0,Distance);
+        G.Component=Part;
+        G.Size=Mesh->GetBoundingBox().GetSize();
+        G.Center=Mesh->GetBoundingBox().GetCenter();
+        return Index;
+    };
+    auto Place=[&](int32 Index,V Center,V Dimensions,R Rotation)
+    {
+        auto& G=Groups[Index];
+        if(!G.Component) return;
+        V Scale=Dimensions*Unit/G.Size;
+        G.Instances.Emplace(Rotation,Center-Rotation.RotateVector(G.Center*Scale),Scale);
+    };
+    int32 Ridge=AddGroup(TEXT("mountainside_mountainside_LOD0"),48000);
+    int32 Shore=AddGroup(TEXT("coast_rocks_03_coast_rocks_03_LOD0"),24000);
+    int32 Stone=Groups.Num();
+    for(int32 I=1;I<=6;++I)
+        AddGroup(FString::Printf(TEXT("rock_moss_set_01_rock_moss_set_01_rock%02d"),I),12000);
+    int32 Fern=Groups.Num();
+    for(auto Letter : {TEXT("a"),TEXT("b"),TEXT("c"),TEXT("d")})
+        AddGroup(FString(TEXT("fern_02_fern_02_"))+Letter,8000);
+    int32 Turf=Groups.Num();
+    for(auto Type : {TEXT("medium_c"),TEXT("medium_e"),TEXT("seedling_d"),TEXT("small_c")})
+        AddGroup(FString(TEXT("grass_bermuda_01_grass_bermuda_01_"))+Type,6500);
+
+    auto* Blades=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/CoastArt/M_SpringBlades.M_SpringBlades"));
+    for(int32 I=Turf;I<Groups.Num();++I)
+        if(Blades && Groups[I].Component) Groups[I].Component->SetMaterial(0,Blades);
+    FRandomStream Stream(5187);
+    auto Jitter=[&](double A,double B){ return A+(B-A)*Stream.FRand(); };
+    auto& Course=Run.map;
+    for(double X=-420;X<Course.finish+420;X+=Jitter(42,95))
+    {
+        double Ground=Course.ground(X);
+        double W=Jitter(35,97),H=Jitter(25,57);
+        Place(Stone+Stream.RandRange(0,5),At(X,Ground-32-H*.55,44),
+              V(W,Jitter(40,71),H),R(Jitter(-16,16),Jitter(-35,35),Jitter(-8,8)));
+        if(Stream.FRand()<.67)
+        {
+            double Span=Jitter(26,62);
+            Place(Fern+Stream.RandRange(0,3),At(X,Ground-29,68),
+                  V(Span,Span,.49*Span),R(0,Jitter(0,360),0));
+        }
+        double Span=Jitter(36,105);
+        Place(Fern+Stream.RandRange(0,3),At(X,Ground+.16*Span,-43),
+              V(Span,Span,.44*Span),R(0,Jitter(0,360),0));
+    }
+    for(double X=-400;X<Course.finish+400;X+=Jitter(1.1,2.4))
+    {
+        double H=Jitter(6,14);
+        double Slope=FMath::RadiansToDegrees(std::atan((Course.ground(X+2)-Course.ground(X-2))*.25));
+        Place(Turf+Stream.RandRange(0,3),At(X,Course.ground(X)+.32*H,Jitter(36,47)),
+              V(13,10,H),R(Slope,0,0));
+        Place(Turf+Stream.RandRange(0,3),At(X,Course.ground(X)+.33*H,Jitter(-51,-26)),
+              V(16,12,H*1.35),R(Slope,Jitter(-24,24),0));
+    }
+    for(auto P:Vista.ledges)
+    {
+        V Base=FromArt(P)*Unit;
+        Place(Stone+Stream.RandRange(0,5),Base-At(0,12),V(68,65,41),R(0,Jitter(0,360),0));
+        for(int32 I=0;I<3;++I)
+            Place(Fern+Stream.RandRange(0,3),Base+At(Jitter(-16,16),8,12),V(72,66,34),R(0,Jitter(0,360),0));
+    }
+    for(double X=-400;X<Course.finish+400;X+=Jitter(4,12))
+    {
+        double Y=Jitter(-35,40);
+        double H=Jitter(2,5);
+        for(int32 I=0;I<3;++I)
+        {
+            double AtX=X+Jitter(-3,3);
+            Place(Turf+Stream.RandRange(0,3),At(AtX,Course.ground(AtX)+H*.29,Y+Jitter(-2,2)),
+                  V(8,6,H),R(0,Jitter(0,360),0));
+        }
+    }
+    Art::Garden Islands(984);
+    // A broken line of headlands leaves open stretches of water between them.
+    for(double X=-1100;X<Course.finish+1100;X+=Jitter(790,1210))
+    {
+        double Depth=Jitter(1320,2450);
+        Place(Shore,At(X,-487,-Depth+330),V(865,790,215),R(0,Jitter(0,360),0));
+        double H=Jitter(420,705);
+        Islands.island({X,Depth,-530},Jitter(260,435),H);
+        Islands.island({X+196,Depth-108,-520},Jitter(125,233),H*.71);
+    }
+    auto* Moss=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/CoastArt/M_IslandMoss.M_IslandMoss"));
+    Model(Islands.peaks,false,Moss);
+    // Soft drifting sea spray at different depths, well behind the playable plane.
+    if(auto* Mist=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/CoastArt/M_SeaMist.M_SeaMist")))
+    {
+        Art::Mesh Wisps;
+        Wisps.mapped=true;
+        for(double X=-3400;X<Course.finish+3400;X+=Jitter(940,1570))
+        {
+            double Y=Jitter(1640,3600),Z=Jitter(-370,130);
+            Art::Vec P{X,Y,Z},Side{Jitter(815,1680),Jitter(-185,185),Jitter(-42,42)},Rise{0,0,Jitter(85,224)};
+            int K=int(Wisps.vertices.size());
+            Wisps.quad(P-Side-Rise,P+Side-Rise,P+Side+Rise,P-Side+Rise,Art::chalk);
+            Wisps.vertices[K+1].u=Wisps.vertices[K+2].u=1;
+            Wisps.vertices[K+2].v=Wisps.vertices[K+3].v=1;
+        }
+        Model(Wisps,false,Mist)->SetCastShadow(false);
+    }
+    // Independent rocky spurs break up the skyline in front of the distant peaks.
+    for(double X=-4100;X<Course.finish+4200;X+=Jitter(950,1750))
+    {
+        double Depth=Jitter(2600,3750);
+        double H=Jitter(710,1250);
+        Place(Ridge,At(X,-510+H*.5,-Depth),V(H*1.15,H*.87,H),R(Jitter(-17,17),Jitter(-28,28),Jitter(-7,7)));
+        Place(Ridge,At(X+H*.41,-515+H*.34,-Depth+H*.13),V(H*.81,H*.5,H*.68),R(0,Jitter(-45,40),0));
+    }
+    for(auto& G:Groups)
+        if(G.Component)
+        {
+            G.Component->AddInstances(G.Instances,false,false,false);
+            G.Component->RegisterComponent();
+        }
+}
+
+
+void AGaleMode::BuildCoast()
+{
+    auto& Course=Run.map;
+    auto* Bark=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/CoastArt/M_palm_tree_bark.M_palm_tree_bark"));
+    auto* Leaves=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/CoastArt/M_PalmFrond.M_PalmFrond"));
+    auto* Mountain=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/CoastArt/M_aerial_grass_rock.M_aerial_grass_rock"));
+    auto AddPalms=[&](const Art::Garden& Garden)
+    {
+        if(!Garden.trunks.indices.empty()) Model(Garden.trunks,false,Bark);
+        if(!Garden.fronds.indices.empty()) Model(Garden.fronds,false,Leaves);
+    };
+    {
+        Art::Garden Vista(26);
+        Vista.vista(Course);
+        if(!Vista.m.indices.empty()) Model(Vista.m);
+        Model(Vista.peaks,false,Mountain);
+        AddPalms(Vista);
+        DressCoast(Vista);
+    }
+    {
+        Art::Garden Sea(606);
+        Sea.water(Course);
+        Model(Sea.m,true)->SetCastShadow(false);
+    }
+    {
+        Art::Garden Track(377);
+        Track.track(Course);
+        Model(Track.m);
+    }
+    auto* Lawn=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/CoastArt/M_SpringTurf.M_SpringTurf"));
+    auto* Cliff=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/CoastArt/M_cliff_side.M_cliff_side"));
+    // Batch the coastline in 20.48 m chunks for independent view culling.
+    for(int I=-512;I<Course.finish+400;I+=512)
+    {
+        Art::Garden Part(unsigned(I+555));
+        Part.coast(Course,I,I+512);
+        Model(Part.m);
+        AddPalms(Part);
+        Art::Garden Turf(0);
+        Turf.turf(Course,I,I+512);
+        Model(Turf.m,false,Lawn,true);
+        Art::Garden Wall(0);
+        Wall.cliff(Course,I,I+512);
+        Model(Wall.m,false,Cliff);
+    }
+    auto Blades=Art::rotor();
+    Art::Mesh Poles;
+    for(int I=-1;I<Course.finish/1180+1;++I)
+    {
+        double X=1180*I+237,Z=Course.ground(X)+318;
+        Poles.tube({X,948,-480},{X,948,Z},23,10,Art::ivory);
+        auto* Fan=Model(Blades);
+        Fan->SetRelativeLocation(At(X,Z,-918));
+        Fans.Add(Fan);
+    }
+    if(!Poles.indices.empty()) Model(Poles);
+    auto Tuft=Art::grass();
+    for(int I=0;I<28;++I)
+    {
+        auto* Plant=Model(Tuft);
+        Plant->SetCastShadow(false);
+        Reeds.Add(Plant);
+    }
+    auto Drone=Art::sentinel();
+    for(size_t I=0;I<Run.dead.size();++I) Guards.Add(Model(Drone));
+    Pilot=Model(Art::courier());
+    Shell=Model(Art::tyre(true));
+    Wheel=Model(Art::tyre(false));
+    auto Ring=Art::token();
+    // Reserve enough slots for the densest 1560-unit view plus all scatter rings.
+    size_t MaxCount=0,First=0;
+    for(size_t I=0;I<Course.trail.size();++I)
+    {
+        while(Course.trail[I].x-Course.trail[First].x>1560) ++First;
+        MaxCount=std::max(MaxCount,I-First+1);
+    }
+    for(size_t I=0;I<MaxCount+Run.drops.size();++I)
+    {
+        auto* Token=Model(Ring);
+        Token->SetCastShadow(false);
+        RingPool.Add(Token);
+    }
+    auto* Sparks=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/M_Sparks.M_Sparks"));
+    auto* Cube=LoadObject<UStaticMesh>(nullptr,TEXT("/Engine/BasicShapes/Cube.Cube"));
+    auto* Sphere=LoadObject<UStaticMesh>(nullptr,TEXT("/Engine/BasicShapes/Sphere.Sphere"));
+    FLinearColor Tints[]={FLinearColor(4,.98f,.12f),FLinearColor(.14f,2,2.4f),FLinearColor(.54f,1.24f,1.6f)};
+    for(int I=0;I<3;++I)
+    {
+        auto* Batch=NewObject<UInstancedStaticMeshComponent>(Stage.Get());
+        Batch->SetupAttachment(Stage->GetRootComponent());
+        Batch->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        Batch->SetCanEverAffectNavigation(false);
+        Batch->SetCastShadow(false);
+        Batch->SetStaticMesh(I==2 ? Sphere : Cube);
+        if(Sparks)
+        {
+            auto* Tint=UMaterialInstanceDynamic::Create(Sparks,this);
+            Tint->SetVectorParameterValue(TEXT("Tint"),Tints[I]);
+            Batch->SetMaterial(0,Tint);
+        }
+        Transforms[I].Init(FTransform(R::ZeroRotator,V(0,0,-3600),V::ZeroVector),Capacity);
+        Batch->AddInstances(Transforms[I],false,false,false);
+        Batch->RegisterComponent();
+        Particles.Add(Batch);
+    }
+}
+
+void AGaleMode::Emit()
+{
+    auto Spawn=[this](V P,V Speed,int Ttl,int Style)
+    {
+        if(Motes.Num()<300) Motes.Add(FGaleMote{P,Speed,Run.ticks,Ttl,Style});
+    };
+    if(std::abs(Run.vx)>7 || Run.charge>0)
+    {
+        auto C=Run.center();
+        double A=Run.tilt,Dir=Run.vx<0 ? 1 : -1;
+        V Speed=At(std::cos(A)*Dir*2.7,std::sin(A)*Dir*2.7);
+        Spawn(At(C.x,C.z,2)+At(Dice.FRandRange(-4,4),Dice.FRandRange(-7,7)),Speed,12,1);
+    }
+    for(auto Event:Run.events)
+    {
+        using Gale::Cue;
+        if(Event.cue==Cue::Save) Notice(TEXT("CHECKPOINT"));
+        if(Event.cue==Cue::Lap) Notice(TEXT("FULL CIRCLE   +500"));
+        int Count=Event.cue==Cue::Ring ? 7 : Event.cue==Cue::Goal ? 90 : 22;
+        for(int I=0;I<Count;++I)
+        {
+            double Angle=Dice.FRandRange(0,6.2832f);
+            double Speed=Dice.FRandRange(1,Event.cue==Cue::Goal ? 9.f : 4.f);
+            V Delta=At(std::cos(Angle)*Speed,std::sin(Angle)*Speed+1.6,Dice.FRandRange(-1,1));
+            int Style=(Event.cue==Cue::Jump || Event.cue==Cue::Boost) ? 1 : 0;
+            Spawn(At(Event.where.x,Event.where.z,6),Delta,Dice.RandRange(13,28),Style);
+        }
+    }
+}
+
+void AGaleMode::ShowMotes(double Time)
+{
+    int Used[3]={};
+    auto Dot=[&](int Type,V Position,double Radius,double Stretch,double Tilt)
+    {
+        if(Used[Type]>=Capacity) return;
+        auto& Transform=Transforms[Type][Used[Type]++];
+        Transform=FTransform(R(Tilt,0,0),Position,V(Stretch,1,1)*(Radius*Unit/100.));
+    };
+    Motes.RemoveAllSwap([Time](const FGaleMote& P){return Time*60-P.Birth>=P.Duration;});
+    for(auto& P:Motes)
+    {
+        double Age=std::max(0.,Time*60-P.Birth);
+        double Size=(1-Age/P.Duration)*3.2;
+        if(Size<=0) continue;
+        Dot(P.Style,P.Start+P.Velocity*Age-At(0,.068*Age*Age),Size,
+            P.Style==1 ? 4.8 : 1.65,FMath::RadiansToDegrees(std::atan2(P.Velocity.Z,P.Velocity.X)));
+    }
+    for(auto Fall:Run.map.falls)
+    {
+        if(std::abs(Run.x-Fall.x)>1450) continue;
+        for(int J=0;J<38;++J)
+        {
+            double U=std::fmod(J*.618+Time*(.6+.06*(J%6)),1.);
+            double X=Fall.x+std::sin(J*1.72)*Fall.width*.49;
+            double Y=-545+Fall.width*1.15+24;
+            Dot(2,At(X,Fall.top-9-U*U*(Fall.top+437),Y+58*U),3+J%5,1.9,90);
+            Dot(2,At(X+22*U,-431+U*(1-U)*237,Y+70+U*48),15*(1-U)+4,1,0);
+        }
+    }
+    for(int I=0;I<3;++I)
+    {
+        auto* Batch=Particles[I].Get();
+        if(Batch->IsVisible()!=(Used[I]>0)) Batch->SetVisibility(Used[I]>0);
+        if(!Used[I]) continue;
+        for(int J=Used[I];J<Capacity;++J) Transforms[I][J].SetScale3D(V::ZeroVector);
+        Batch->BatchUpdateInstancesTransforms(0,Transforms[I],false,true,true);
+    }
+}
+
+void AGaleMode::Tick(float Seconds)
+{
+    Super::Tick(Seconds);
+    auto* PC=GetWorld()->GetFirstPlayerController();
+    if(!PC || !Camera) return;
+    auto Held=[PC](FKey Key){return PC->IsInputKeyDown(Key);};
+    auto Tap=[PC](FKey Key){return PC->WasInputKeyJustPressed(Key);};
+    if(Tap(EKeys::One)) {LoadTrack(0);return;}
+    if(Tap(EKeys::Two)) {LoadTrack(1);return;}
+    if(Tap(EKeys::L)) {LoadTrack(2);return;}
+    if(Tap(EKeys::Gamepad_RightShoulder)) {LoadTrack(Active==0 ? 1 : 0);return;}
+    if(!Ready) return;
+    if(Tap(EKeys::R) || Tap(EKeys::Gamepad_Special_Right))
+    {
+        Run.restart();
+        Message.Reset();
+        ResetView();
+        return;
+    }
+    if(Tap(EKeys::P) || Tap(EKeys::Gamepad_Special_Left)) Frozen=!Frozen;
+    if(Tap(EKeys::Q) || Tap(EKeys::Gamepad_LeftShoulder))
+    {
+        Balanced=!Balanced;
+        PC->ConsoleCommand(Balanced ? TEXT("r.ScreenPercentage 75") : TEXT("r.ScreenPercentage 100"),false);
+        Notice(Balanced ? TEXT("TSR   /   75%") : TEXT("TSR   /   100%"));
+    }
+    if(Frozen) return;
+    if(Run.won)
+    {
+        if(AfterGoal<.6)
+        {
+            AfterGoal+=Seconds;
+            ShowMotes(Run.ticks/60.+AfterGoal);
+        }
+        return;
+    }
+    float Stick=PC->GetInputAnalogKeyState(EKeys::Gamepad_LeftX);
+    bool Left=Stick<-.25f || Held(EKeys::Gamepad_DPad_Left) || Held(EKeys::A) || Held(EKeys::Left);
+    bool Right=Stick>.25f || Held(EKeys::Gamepad_DPad_Right) || Held(EKeys::D) || Held(EKeys::Right);
+    bool Down=PC->GetInputAnalogKeyState(EKeys::Gamepad_LeftY)<-.5f || Held(EKeys::Gamepad_DPad_Down)
+        || Held(EKeys::S) || Held(EKeys::Down) || Held(EKeys::Gamepad_FaceButton_Right);
+    bool Jump=Held(EKeys::SpaceBar) || Held(EKeys::Gamepad_FaceButton_Bottom);
+    Pending |= Tap(EKeys::SpaceBar) || Tap(EKeys::Gamepad_FaceButton_Bottom);
+    Debt+=std::min(double(Seconds),.25)*60;
+    while(Debt>=1 && !Run.won)
+    {
+        Previous=At(Run.x,Run.z);
+        PreviousAngle=Run.tilt;
+        PreviousSpin=Run.rotation;
+        Run.step({int(Right)-int(Left),Down,Jump,Pending});
+        if(!Run.ticks) Motes.Reset();
+        Emit();
+        Pending=false;
+        --Debt;
+    }
+    Present(Seconds);
+}
+
+void AGaleMode::Present(float Seconds)
+{
+    auto& Course=Run.map;
+    double Lerp=Run.won ? 1 : Debt;
+    double T=std::max(0.,Run.ticks-1+Lerp)/60.;
+    if(Tide) Tide->SetScalarParameterValue(TEXT("Seconds"),float(T));
+    V Position=At(Run.x,Run.z);
+    double Tilt=Run.tilt,Spin=Run.rotation;
+    if(Seconds && V::Dist(Position,Previous)<32*Unit)
+    {
+        Position=FMath::Lerp(Previous,Position,Lerp);
+        Tilt=PreviousAngle+std::remainder(Tilt-PreviousAngle,Gale::tau)*Lerp;
+        Spin=FMath::Lerp(PreviousSpin,Spin,Lerp);
+    }
+    double Pitch=FMath::RadiansToDegrees(Tilt);
+    V Axis=At(-std::sin(Tilt),std::cos(Tilt));
+    V Center=Position+Axis*17;
+    bool Curl=Run.rolling || Run.attack || Run.charge>0;
+    bool Visible=!Run.shield || Run.ticks%8<5;
+    Pilot->SetVisibility(Visible && !Curl);
+    Wheel->SetVisibility(Visible && !Curl);
+    Shell->SetVisibility(Visible && Curl);
+    Pilot->SetRelativeScale3D(V(Run.facing,1,1));
+    Pilot->SetRelativeLocationAndRotation(Center,R(Pitch-Run.vx*.6,0,0));
+    Wheel->SetRelativeLocationAndRotation(Position+Axis*10,R(Pitch-Spin*1.7,0,0));
+    Shell->SetRelativeLocationAndRotation(Center,R(Pitch-Spin,0,0));
+    for(auto& Fan:Fans)
+        if(std::abs(Fan->GetRelativeLocation().X-Position.X)<1900*Unit)
+            Fan->SetRelativeRotation(R(31*T+Fan->GetRelativeLocation().X*.05,0,0));
+    for(int I=0;I<Reeds.Num();++I)
+    {
+        double X=(std::floor(Run.x/70)+I-14)*70+22;
+        double Bank=FMath::RadiansToDegrees(std::atan((Course.ground(X+5)-Course.ground(X-5))*.1));
+        Reeds[I]->SetRelativeLocationAndRotation(At(X,Course.ground(X)-7,39),R(Bank+5*std::sin(2.4*T+.05*X),0,0));
+    }
+    int Count=0;
+    auto Token=[&](double X,double Z,double A)
+    {
+        if(Count>=RingPool.Num()) return;
+        auto* Ring=RingPool[Count++].Get();
+        if(!Ring->IsVisible()) Ring->SetVisibility(true);
+        Ring->SetRelativeLocationAndRotation(At(X,Z),R(0,A,0));
+    };
+    auto It=std::lower_bound(Course.trail.begin(),Course.trail.end(),Run.x-780,
+        [](Gale::Point P,double X){return P.x<X;});
+    for(;It!=Course.trail.end() && It->x<=Run.x+780;++It)
+        if(!Run.taken[It-Course.trail.begin()]) Token(It->x,It->z,51*std::sin(T*4+It->x*.009));
+    for(auto D:Run.drops) if(D.ttl) Token(D.x,D.z,T*300);
+    for(;Count<RingPool.Num();++Count)
+        if(RingPool[Count]->IsVisible()) RingPool[Count]->SetVisibility(false);
+    for(int I=0;I<Guards.Num();++I)
+    {
+        bool Show=!Run.dead[I] && std::abs(Course.guards[I]-Run.x)<890;
+        if(Guards[I]->IsVisible()!=Show) Guards[I]->SetVisibility(Show);
+        if(!Show) continue;
+        auto G=Run.guard(I);
+        Guards[I]->SetRelativeLocationAndRotation(At(G.x,G.z),R(7*std::cos(2*T+I),0,0));
+    }
+    ShowMotes(T);
+    // Frame the entire loop before entry so the camera never rotates with the player.
+    V Target=Position+At(50*Run.facing+Run.vx*8,145,535+std::abs(Run.vx)*7);
+#if WITH_EDITOR
+    // Repeatable camera sweep to inspect platform depth and texture stability.
+    static const bool CheckPan=FParse::Param(FCommandLine::Get(),TEXT("GalePan"));
+    if(CheckPan) Target+=At(220*std::sin(T*1.6),35*std::cos(T),70*std::sin(T));
+#endif
+    for(auto Loop:Course.loops)
+    {
+        double Ground=Course.ground(Loop.x);
+        double Blend=std::clamp((Loop.radius+330-std::abs(Loop.x-Run.x))/300.,0.,1.);
+        if(Run.loop<0)
+            Blend*=1-std::clamp((Run.z-Ground-2*Loop.radius)/90.,0.,1.);
+        V Framing=At(Loop.x,Ground+Loop.radius+109,787);
+        Target=FMath::Lerp(Target,Framing,Blend*Blend*(3-2*Blend));
+    }
+    V Pos=Camera->GetActorLocation();
+    if(!Seconds || V::Dist(Pos,Target)>Unit*800) Pos=Target;
+    else Pos=FMath::VInterpTo(Pos,Target,Seconds,9.f);
+    Camera->SetActorLocationAndRotation(Pos,R(-8,-90,0));
+}
+
+void AGaleHUD::DrawHUD()
+{
+    Super::DrawHUD();
+    auto* Mode=GetWorld()->GetAuthGameMode<AGaleMode>();
+    if(!Mode || Mode->Frozen || !Canvas) return;
+    auto& Race=Mode->Run;
+    float W=Canvas->ClipX,H=Canvas->ClipY,S=FMath::Min(W/1280.f,H/720.f);
+    if(S<=0) return;
+    FLinearColor Panel(.008f,.018f,.044f,.91f),Amber(1,.68f,.08f),Cyan(.25f,1,.86f);
+    auto Label=[&](const FString& Text,float X,float Y,float Scale,FLinearColor Color,bool Center=false)
+    {
+        float TextWidth=0,TextHeight=0;
+        auto* Font=GEngine->GetLargeFont();
+        GetTextSize(Text,TextWidth,TextHeight,Font,Scale*S);
+        DrawText(Text,Color,X*S-(Center ? TextWidth*.5f : 0),Y*S,Font,Scale*S);
+    };
+    float Mid=W/(2*S);
+    if(Race.map.profile.empty() || GetWorld()->GetTimeSeconds()<Mode->MessageUntil)
+    {
+        DrawRect(Panel,W*.5f-350*S,H-99*S,700*S,46*S);
+        Label(Mode->Message,Mid,H/S-87,.85f,Cyan,true);
+        if(Race.map.profile.empty()) return;
+    }
+    DrawRect(Panel,26*S,24*S,448*S,89*S);
+    DrawRect(Amber,26*S,24*S,5*S,89*S);
+    Label(FString(TEXT("GALE    /    "))+FString(UTF8_TO_TCHAR(Race.map.name.c_str())).ToUpper(),46,35,.76f,Cyan);
+    Label(FString::Printf(TEXT("%06d    %02d:%02d    RINGS %03d    x%d"),
+        Race.score,Race.ticks/3600,Race.ticks/60%60,Race.rings,Race.lives),46,69,.9f,Amber);
+    DrawRect(Panel,W-252*S,24*S,226*S,62*S);
+    Label(FString::Printf(TEXT("%03d KM/H    %d/%d LOOPS"),
+        int32(FMath::RoundToInt(std::hypot(Race.vx,Race.vz)*8.64)),Race.completed,int(Race.map.loops.size())),
+        W/S-139,39,.73f,Cyan,true);
+    DrawRect(Panel,W*.15f,H-28*S,W*.7f,5*S);
+    DrawRect(Cyan,W*.15f,H-28*S,W*.7f*float(std::max(0.,Race.x/Race.map.finish)),5*S);
+    for(auto L:Race.map.loops)
+        DrawRect(Amber,W*(.15f+.7f*float(L.x/Race.map.finish))-2*S,H-32*S,4*S,13*S);
+    if(Race.won)
+    {
+        DrawRect(Panel,W*.5f-240*S,H*.5f-83*S,480*S,166*S);
+        Label(TEXT("COAST CLEAR"),Mid,H/(2*S)-67,1.52f,Cyan,true);
+        Label(FString::Printf(TEXT("%06d    /    %03d RINGS"),Race.score,Race.rings),Mid,H/(2*S)-8,.91f,Amber,true);
+        Label(TEXT("MENU / R   RETRY          RB   CHANGE COURSE"),Mid,H/(2*S)+36,.69f,FLinearColor::White,true);
+    }
+}

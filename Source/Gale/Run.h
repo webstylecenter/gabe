@@ -1,0 +1,318 @@
+#pragma once
+#include "Sunbreak.h"
+
+namespace Gale
+{
+struct Input { int direction=0; bool down=false,jump=false,pressed=false; };
+struct Drop { double x=0,z=0,vx=0,vz=0; int ttl=0; };
+enum class Cue { Jump, Hit, Boost, Ring, Crash, Lap, Save, Goal };
+struct Event { Cue cue; Point where; };
+
+struct Run
+{
+    Course map;
+    std::vector<unsigned char> taken, dead, cleared;
+    std::vector<Event> events;
+    std::array<Drop,24> drops{};
+    // On a surface vx means signed tangential speed. In flight vx,vz are world velocities.
+    double x=0,z=0,vx=0,vz=0,charge=0,rotation=0,phase=0,tilt=0;
+    int ticks=0,score=0,rings=0,lives=3,shield=0,stun=0,chain=0,cooldown=0;
+    int loop=-1,entry=0,completed=0,facing=1,buffer=0,grace=0,bonusAt=100;
+    bool grounded=true,rolling=false,attack=false,checkpoint=false,won=false;
+
+    void start(Course course)
+    {
+        map=std::move(course);
+        restart();
+    }
+
+    void restart()
+    {
+        Course saved=std::move(map);
+        *this=Run{};
+        map=std::move(saved);
+        z=map.ground(0);
+        taken.resize(map.trail.size());
+        dead.resize(map.guards.size());
+        cleared.resize(map.loops.size());
+    }
+
+    Point center(double height=17) const
+    {
+        return {x-height*std::sin(tilt),z+height*std::cos(tilt)};
+    }
+
+    Point guard(size_t i) const
+    {
+        double gx=map.guards[i]+54*std::sin(ticks*.032+i);
+        return {gx,map.ground(gx)+19+4*std::sin(ticks*.07+i)};
+    }
+
+    void damage()
+    {
+        events.push_back({Cue::Hit,center()});
+        if(!rings)
+        {
+            if(--lives==0) { restart(); return; }
+            x=checkpoint ? map.beacon : 0;
+            z=map.ground(x);
+            vx=vz=charge=tilt=0;
+            grounded=true;
+            rolling=attack=false;
+            shield=120;
+            loop=-1;
+            stun=grace=buffer=0;
+            drops={};
+            return;
+        }
+        for(int i=0;i<std::min(rings,24);++i)
+        {
+            double a=.28+(i%12)*.232;
+            double speed=i<12 ? 4.8 : 3.2;
+            drops[i]={x,z+16,speed*std::cos(a),speed*std::sin(a),260};
+        }
+        rings=0;
+        shield=120;
+        stun=25;
+        grounded=attack=rolling=false;
+        loop=-1;
+        charge=tilt=0;
+        vx=vx<0 ? 2 : -2;
+        vz=4;
+    }
+
+    // Conserve tangential momentum and launch along the inward surface normal.
+    void detach(double impulse)
+    {
+        double a=tilt;
+        Point p=center();
+        x=p.x;
+        z=p.z-17;
+        vz=vx*std::sin(a)+impulse*std::cos(a);
+        vx=vx*std::cos(a)-impulse*std::sin(a);
+        attack=impulse>0 || rolling;
+        grounded=rolling=false;
+        tilt=0;
+        loop=-1;
+        grace=buffer=0;
+        if(impulse>0) events.push_back({Cue::Jump,p});
+    }
+
+    void onLoop(Input in)
+    {
+        auto l=map.loops[loop];
+        if(buffer) { detach(6.5); return; }
+        // Two half-steps reduce energy drift at high speed. Negative normal force means separation.
+        for(int step=0;step<2;++step)
+        {
+            double drag=.009+(vx*in.direction<0 ? .14 : 0.);
+            vx-=std::clamp(vx,-drag*.5,drag*.5);
+            vx-=.109375*std::sin(phase);
+            phase+=.5*vx/l.radius;
+            rotation+=vx*1.7;
+            if(phase<=0 || phase>=tau)
+            {
+                bool full=entry>0 ? phase>=tau : phase<=0;
+                x=l.x+(phase>=tau ? phase-tau : phase)*l.radius;
+                z=map.ground(x);
+                if(full && !cleared[loop])
+                {
+                    cleared[loop]=1;
+                    ++completed;
+                    score+=500;
+                    events.push_back({Cue::Lap,{x,z+18}});
+                }
+                loop=-1;
+                tilt=phase=0;
+                cooldown=10;
+                return;
+            }
+            auto p=map.arc(l,phase);
+            x=p.x;
+            z=p.z;
+            tilt=phase;
+            if(vx*vx/l.radius+.21875*std::cos(phase)<0 || (std::abs(vx)<.35 && std::cos(phase)<.2))
+            {
+                detach(0);
+                return;
+            }
+        }
+    }
+
+    void air(Input in)
+    {
+        if(grace && buffer) detach(6.5);
+        if(vx*in.direction<6) vx+=in.direction*.09375;
+        if(!in.jump && attack && vz>4) vz=4;
+        double before=z;
+        x=std::clamp(x+vx,-100.,map.finish);
+        z+=vz;
+        vz=std::max(-16.,vz-.21875);
+        double floor=map.ground(x);
+        for(auto s:map.shelves)
+            if(x>=s.left && x<=s.right && before>=s.z && vz<=0) floor=std::max(floor,s.z);
+        if(z<=floor)
+        {
+            tilt=floor>map.ground(x)+.1 ? 0 : map.angle(x);
+            if(tilt*vx>=0) vx=std::clamp(vx+vz*std::sin(tilt)*.45,-17.,17.);
+            z=floor;
+            vz=0;
+            grounded=true;
+            rolling=in.down && std::abs(vx)>.6;
+            attack=false;
+        }
+        rotation+=vx*3.4;
+    }
+
+    void move(Input in)
+    {
+        if(buffer) --buffer;
+        if(in.pressed) buffer=6;
+        if(grace) --grace;
+        if(loop>=0) { onLoop(in); return; }
+        if(!grounded) { air(in); return; }
+        chain=0;
+        if(in.direction) facing=in.direction;
+        if(in.down && std::abs(vx)<.6 && (in.pressed || charge>0))
+        {
+            vx=0;
+            charge=std::min(5.,charge*.995+(in.pressed ? 1.5 : 0.));
+            rotation+=24*charge*facing;
+            buffer=0;
+            return;
+        }
+        if(charge>0)
+        {
+            vx=facing*(7+charge);
+            charge=0;
+            rolling=true;
+            events.push_back({Cue::Boost,center()});
+        }
+        if(in.down && std::abs(vx)>2.5) rolling=true;
+        if(std::abs(vx)<.5) rolling=false;
+        double slope=std::sin(tilt);
+        vx-=slope*(rolling ? (vx*slope<0 ? .31 : .08) : .125);
+        if(rolling || !in.direction)
+        {
+            double drag=(rolling ? .0234375 : .046875)+(rolling && vx*in.direction<0 ? .125 : 0);
+            vx-=std::clamp(vx,-drag,drag);
+        }
+        else if(vx*in.direction<6)
+            vx+=in.direction*(vx*in.direction<0 ? .5 : .046875);
+        else if(std::abs(vx)>6.1 && std::abs(slope)<.02) vx-=in.direction*.018;
+        vx=std::clamp(vx,-17.,17.);
+        if(buffer) { detach(6.5); air(in); return; }
+        double old=x;
+        x=std::clamp(x+vx*std::cos(tilt),-100.,map.finish);
+        if(x<=-100) vx=std::max(0.,vx);
+        rotation+=vx*3.4;
+        if(z>map.ground(old)+.1)
+        {
+            for(auto s:map.shelves)
+                if(std::abs(s.z-z)<.1 && x>=s.left && x<=s.right) return;
+            grounded=false;
+            grace=6;
+            return;
+        }
+        z=map.ground(x);
+        tilt=map.angle(x);
+        if(cooldown) return;
+        for(double pad:map.pads)
+            if(!in.down && std::abs(pad-x)<16)
+            {
+                grounded=rolling=attack=false;
+                vz=11.4;
+                tilt=0;
+                cooldown=30;
+                events.push_back({Cue::Jump,center()});
+                return;
+            }
+        for(double boost:map.boosts)
+            if(std::abs(boost-x)<18 && vx>0)
+            {
+                vx=16.5;
+                cooldown=6;
+                events.push_back({Cue::Boost,center()});
+                break;
+            }
+        for(size_t i=0;i<map.loops.size();++i)
+        {
+            auto l=map.loops[i];
+            if((old<l.x && x>=l.x) || (old>l.x && x<=l.x))
+            {
+                loop=int(i);
+                entry=vx>0 ? 1 : -1;
+                phase=tilt=(entry>0 ? 0 : tau)+(x-l.x)/l.radius;
+                auto p=map.arc(l,phase);
+                x=p.x;
+                z=p.z;
+                break;
+            }
+        }
+    }
+
+    void step(Input in)
+    {
+        events.clear();
+        if(won) return;
+        ++ticks;
+        if(shield) --shield;
+        if(cooldown) --cooldown;
+        if(stun) { --stun; in={}; }
+        move(in);
+        Point p=center();
+        if(!checkpoint && x>=map.beacon)
+        {
+            checkpoint=true;
+            events.push_back({Cue::Save,p});
+        }
+        auto it=std::lower_bound(map.trail.begin(),map.trail.end(),p.x-24,
+            [](Point a,double at){return a.x<at;});
+        for(;it!=map.trail.end() && it->x<=p.x+24;++it)
+        {
+            auto i=it-map.trail.begin();
+            if(taken[i] || std::hypot(p.x-it->x,p.z-it->z)>=24) continue;
+            taken[i]=1;
+            ++rings;
+            events.push_back({Cue::Ring,*it});
+        }
+        for(auto& d:drops)
+        {
+            if(!d.ttl) continue;
+            --d.ttl;
+            d.x+=d.vx;
+            d.z+=d.vz;
+            d.vz-=.12;
+            double floor=map.ground(d.x)+8;
+            if(d.z<floor) { d.z=floor; d.vz=std::abs(d.vz)*.74; }
+            if(d.ttl<220 && std::hypot(p.x-d.x,p.z-d.z)<22)
+            {
+                ++rings;
+                d.ttl=0;
+                events.push_back({Cue::Ring,{d.x,d.z}});
+            }
+        }
+        if(rings>=bonusAt) { ++lives; bonusAt+=100; }
+        for(size_t i=0;i<dead.size();++i)
+        {
+            if(dead[i] || std::abs(map.guards[i]-p.x)>90) continue;
+            Point g=guard(i);
+            if(std::hypot(p.x-g.x,p.z-g.z)>=30) continue;
+            if(attack || rolling || charge>0)
+            {
+                dead[i]=1;
+                score+=100<<std::min(3,chain++);
+                if(!grounded) vz=std::max(4.,-vz);
+                events.push_back({Cue::Crash,g});
+            }
+            else if(!shield) { damage(); return; }
+        }
+        if(x>=map.finish)
+        {
+            won=true;
+            score+=100*rings+std::max(0,6000-50*(ticks/60));
+            events.push_back({Cue::Goal,p});
+        }
+    }
+};
+}

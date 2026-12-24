@@ -1,0 +1,11 @@
+name New Coast
+finish 4000
+beacon 2000
+ground -300 0
+ground 600 0
+ground 1100 -200
+ground 2700 -200
+ground 3400 0
+ground 4300 0
+loop 1900 130
+boost 1610
