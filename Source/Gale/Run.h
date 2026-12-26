@@ -20,6 +20,8 @@ struct Run
     int loop=-1,entry=0,completed=0,facing=1,buffer=0,grace=0,bonusAt=100;
     bool grounded=true,rolling=false,attack=false,checkpoint=false,won=false;
 
+    #include "HillRun.inl"
+
     void start(Course course)
     {
         map=std::move(course);
@@ -33,6 +35,10 @@ struct Run
         map=std::move(saved);
         z=map.ground(0);
         taken.resize(map.trail.size());
+        sag.resize(map.decks.size());
+        opened.resize(map.boxes.size());
+        for(size_t i=0;i<map.foes.size();++i)
+            patrols.push_back({map.guards[i],map.foes[i].z,-1,0,int(i%45)});
         dead.resize(map.guards.size());
         cleared.resize(map.loops.size());
     }
@@ -44,6 +50,7 @@ struct Run
 
     Point guard(size_t i) const
     {
+        if(map.hill()) return {patrols[i].x,patrols[i].z};
         double gx=map.guards[i]+54*std::sin(ticks*.032+i);
         return {gx,map.ground(gx)+19+4*std::sin(ticks*.07+i)};
     }
@@ -51,11 +58,15 @@ struct Run
     void damage()
     {
         events.push_back({Cue::Hit,center()});
+        support=chuteIndex=-1;
+        shots.clear();
         if(!rings)
         {
             if(--lives==0) { restart(); return; }
-            x=checkpoint ? map.beacon : 0;
-            z=map.ground(x);
+            x=respawn ? respawn : checkpoint ? map.beacon : 0;
+            arenaTime=hitDelay=0;
+            health=8;
+            z=respawn ? respawnZ : map.ground(x);
             vx=vz=charge=tilt=0;
             grounded=true;
             rolling=attack=false;
@@ -114,7 +125,7 @@ struct Run
             {
                 bool full=entry>0 ? phase>=tau : phase<=0;
                 x=l.x+(phase>=tau ? phase-tau : phase)*l.radius;
-                z=map.ground(x);
+                z=map.hill()?l.elevation:map.ground(x);
                 if(full && !cleared[loop])
                 {
                     cleared[loop]=1;
@@ -169,10 +180,11 @@ struct Run
         if(buffer) --buffer;
         if(in.pressed) buffer=6;
         if(grace) --grace;
+        if(in.direction) facing=in.direction;
+        if(map.hill()) { hillStep(in);return; }
         if(loop>=0) { onLoop(in); return; }
         if(!grounded) { air(in); return; }
         chain=0;
-        if(in.direction) facing=in.direction;
         if(in.down && std::abs(vx)<.6 && (in.pressed || charge>0))
         {
             vx=0;
@@ -261,9 +273,11 @@ struct Run
         if(stun) { --stun; in={}; }
         move(in);
         Point p=center();
+        if(map.hill()) { encounters(p); if(chuteIndex>=0 || !ticks) return; p=center(); }
         if(!checkpoint && x>=map.beacon)
         {
             checkpoint=true;
+            if(map.hill() && respawn<map.beacon) { respawn=map.beacon; respawnZ=map.ground(respawn); }
             events.push_back({Cue::Save,p});
         }
         auto it=std::lower_bound(map.trail.begin(),map.trail.end(),p.x-24,
@@ -295,7 +309,7 @@ struct Run
         if(rings>=bonusAt) { ++lives; bonusAt+=100; }
         for(size_t i=0;i<dead.size();++i)
         {
-            if(dead[i] || std::abs(map.guards[i]-p.x)>90) continue;
+            if(dead[i] || std::abs(map.guards[i]-p.x)>130) continue;
             Point g=guard(i);
             if(std::hypot(p.x-g.x,p.z-g.z)>=30) continue;
             if(attack || rolling || charge>0)
@@ -307,7 +321,7 @@ struct Run
             }
             else if(!shield) { damage(); return; }
         }
-        if(x>=map.finish)
+        if(x>=map.finish && (!map.hill() || !health))
         {
             won=true;
             score+=100*rings+std::max(0,6000-50*(ticks/60));

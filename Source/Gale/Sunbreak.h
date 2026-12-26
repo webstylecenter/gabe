@@ -11,7 +11,23 @@ namespace Gale
 constexpr double tau=6.283185307179586;
 struct Point { double x=0, z=0; };
 struct Shelf { double left, right, z; };
-struct Loop { double x, radius; };
+struct Loop { double x, radius, elevation=0; };
+enum class Kind { Crab, Wasp, Fish, Crawler };
+struct Foe { Kind kind; double z; };
+struct Deck
+{
+    double left,right,a,b;
+    int type; // ledge, bridge, lift, shuttle, fixed stone
+    double shift(double tick) const { return type==3 ? 46*std::sin(tick*.032+left*.027) : 0.; }
+    double depth() const { return type==0 ? 32. : type==1 ? 16. : 21.; }
+    double height(double x,double tick,double load) const
+    {
+        double u=std::clamp((x-left)/(right-left),0.,1.);
+        if(type==2) return a+60*std::sin(tick*.032+left*.027);
+        if(type==1) return a-load*std::sin(u*tau*.5);
+        return a+(b-a)*u;
+    }
+};
 struct Fall { double x, top, width; };
 
 // Same file reader in the game and the headless tests. Only commit a valid course.
@@ -25,6 +41,53 @@ struct Course
     std::vector<Fall> falls;
     std::vector<double> pads, boosts, guards;
 
+    double second=0;
+    std::vector<Deck> decks;
+    std::vector<Shelf> tunnels;
+    std::vector<Foe> foes;
+    std::vector<Point> spikes,boxes,posts,treeSprings;
+    std::vector<double> springZ,palmBoxes;
+    bool palmBox(double at) const { return std::find(palmBoxes.begin(),palmBoxes.end(),at)!=palmBoxes.end(); }
+    bool covered(double x) const
+    {
+        for(auto t:tunnels) if(x>=t.left && x<=t.right) return true;
+        return false;
+    }
+    // Centreline measured on the supplied 256 x 256 turn, with short
+    // tangents at each end. Sample by distance, not by horizontal position.
+    static Point chute(double start,double top,double u)
+    {
+        static constexpr Point line[]={{0,0},{46,0},{70,3},{89,10},{110,26},{122,45},
+            {126,64},{126,81},{120,98},{111,112},{96,128},{86,144},{81,160},
+            {81,176},{84,192},{91,208},{103,224},{125,243},{146,253},{165,256},{256,256}};
+        static const auto distance=[]{
+            std::array<double,std::size(line)> d{};
+            for(size_t i=1;i<d.size();++i)
+                d[i]=d[i-1]+std::hypot(line[i].x-line[i-1].x,line[i].z-line[i-1].z);
+            return d;
+        }();
+        double part=std::floor(u),s=(u-part)*distance.back();
+        size_t k=1;
+        while(k+1<distance.size() && distance[k]<s) ++k;
+        double t=(s-distance[k-1])/(distance[k]-distance[k-1]);
+        auto a=line[k-1],b=line[k];
+        return {start+256*part+a.x+t*(b.x-a.x),top+17-256*part-a.z-t*(b.z-a.z)};
+    }
+    // Roof of the continuous rock mass above a curved passage. Two
+    // entrances may share X, but occupy independent height bands.
+    double roof(Shelf passage,double at) const
+    {
+        double top=passage.z+256;
+        for(auto d:decks)
+            if(!d.type && at>=d.left && at<=d.right)
+            {
+                double h=d.height(at,0,0);
+                if(h>=passage.z+128) top=std::min(top,h);
+            }
+        return top;
+    }
+    bool hill() const { return second>0; }
+    double loopBase(Loop l) const { return hill() ? l.elevation : ground(l.x); }
     double ground(double x) const
     {
         auto b=std::upper_bound(profile.begin(),profile.end(),x,
@@ -33,6 +96,7 @@ struct Course
         Point a=*(b-1);
         if(b==profile.end()) return a.z;
         double t=(x-a.x)/(b->x-a.x);
+        if(hill()) return a.z+(b->z-a.z)*t;
         return a.z+(b->z-a.z)*t*t*(3-2*t);
     }
 
@@ -44,7 +108,7 @@ struct Course
     Point arc(Loop l,double a,double offset=0) const
     {
         return {l.x+(l.radius-offset)*std::sin(a),
-                ground(l.x)+l.radius-(l.radius-offset)*std::cos(a)};
+                loopBase(l)+l.radius-(l.radius-offset)*std::cos(a)};
     }
 
     void makeTrail()

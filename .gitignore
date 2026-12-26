@@ -55,3 +55,8 @@ __pycache__/
 *.py[cod]
 .DS_Store
 Thumbs.db
+
+# Private local fan adaptation
+/LocalFan/
+/Content/Courses/Runner.bin
+/Source/Gale/HillData.inl

@@ -82,7 +82,9 @@ void AGaleMode::ConfigureWeather()
 
 void AGaleMode::UpdateWeather(double Time,const FVector& View)
 {
-    if(Tide) Tide->SetScalarParameterValue(TEXT("Seconds"),float(Time));
+    for(auto* Material : {Tide.Get(),PalmBark.Get(),PalmLeaves.Get()})
+        if(Material) Material->SetScalarParameterValue(TEXT("Clock"),float(Time));
+    if(Tide) Tide->SetScalarParameterValue(TEXT("Seconds"),float(Time)); // Legacy M_Tide
     if(Climate==0) return;
     float Flash=0;
     if(Climate==1)

@@ -42,6 +42,8 @@ struct Mesh
     std::vector<Vertex> vertices;
     std::vector<int> indices;
     bool mapped=false;
+    // Palm shader attributes: trunk displacement weight, phase, distance from crown.
+    std::vector<Vec> wind;
     int vertex(Vec p,Vec n,Paint c)
     {
         vertices.push_back({p,n,c});
@@ -371,9 +373,9 @@ struct Garden
         }
     }
 
-    void palm(Vec base,double h)
+    void palm(Vec base,double h,bool cache=false)
     {
-        const double lean=season==1 ? randIn(.26,.45) : randIn(-.28,.28),bend=randIn(-.12,.12);
+        const double lean=cache ? 0. : season==1 ? randIn(-.33,-.18) : randIn(-.28,.28),bend=randIn(-.12,.12);
         auto trunk=[&](double t){return base+Vec{h*(lean*t*t+bend*std::sin(t*3.14)),h*.05*t*t,h*t};};
         constexpr int sides=20;
         for(int i=0;i<=52;++i)
@@ -389,6 +391,7 @@ struct Garden
                 int k=trunks.vertex(trunk(t)+n*(radius*(1+.026*std::cos(5*a+3*t))),n,bark);
                 trunks.vertices[k].u=double(j)/sides;
                 trunks.vertices[k].v=-t*4.8;
+                trunks.wind.push_back({h*t*t,base.x*.013+base.y*.019,0});
                 if(i && j) {
                     int q=k-sides-2;
                     trunks.tri(q,q+1,k); trunks.tri(q,k,k-1);
@@ -396,6 +399,8 @@ struct Garden
             }
         }
         Vec p=trunk(1);
+        if(cache) p.y-=10;
+        auto first=fronds.vertices.size();
         for(int j=0;j<17;++j)
         {
             double age=j/16.,angle=j*2.39996+lean;
@@ -411,7 +416,7 @@ struct Garden
                 double t=i/34.;
                 Vec a=rachis(t),b=rachis(t+1./34.);
                 Vec rib=span*((1.1-t)*h*.005);
-                m.quad(a-rib,a+rib,b+rib,b-rib,green.tint(1.24));
+                fronds.quad(a-rib,a+rib,b+rib,b-rib,green.tint(1.24));
                 if(i<3) continue;
                 for(double side:{-1.,1.})
                 {
@@ -443,7 +448,12 @@ struct Garden
             }
         }
         for(int j=0;j<6;++j)
-            m.oval(p+radial(j*2.4)*h*.035-up*(h*randIn(.015,.047)),{4.5,4.5,6},Paint{0x867337},12,8);
+            fronds.oval(p+radial(j*2.4)*h*.035-up*(h*randIn(.015,.047)),{4.5,4.5,6},Paint{0x867337},12,8);
+        for(auto i=first;i<fronds.vertices.size();++i)
+        {
+            Vec offset=fronds.vertices[i].p-p;
+            fronds.wind.push_back({h,base.x*.013+base.y*.019,offset.dot(offset)/h});
+        }
     }
 
     void bloom(Vec p,double h)
@@ -501,6 +511,7 @@ struct Garden
                     Paint top=season==3 ? Paint{0xe3f6ff,.83} : season==2 ? Paint{0xb65a1d} : soil[i];
                     m.quad(bankEdge(p,i+1),bankEdge(q,i+1),bankEdge(q,i),bankEdge(p,i),(i<2?top:soil[i]).tint(shade));
                 }
+            if(map.covered(x)) continue;
             if(season<2 && x%112==0 && std::abs(x)>48 && randIn(0,1)<.46)
             {
                 double offset=randIn(-23,23);
@@ -567,7 +578,7 @@ struct Garden
 
     void track(const Course& map)
     {
-        for(auto l:map.loops) circuit({l.x,0,map.ground(l.x)},l.radius);
+        for(auto l:map.loops) circuit({l.x,0,map.loopBase(l)},l.radius);
         for(auto s:map.shelves)
         {
             double w=s.right-s.left;
@@ -585,9 +596,10 @@ struct Garden
                 m.box(q-up*7+front*27,{20,2,5},mint);
             }
         }
-        for(double x:map.pads)
+        for(size_t i=0;i<map.pads.size();++i)
         {
-            Vec p{x,0,map.ground(x)};
+            double x=map.pads[i];
+            Vec p{x,0,map.hill()?map.springZ[i]-8:map.ground(x)};
             m.tube(p-up*4,p+up*2,24,21,carbon,18);
             m.tube(p+up*2,p+up*8,15,15,steel,18);
             m.tube(p+up*8,p+up*11,20,20,mint,18);
@@ -606,8 +618,9 @@ struct Garden
                     m.block(p+Vec{i*17.,12.*s,4.4},{6,-12.*s,0},{2,1.*s,0},up*.4,copper);
                 }
         }
-        for(double at:{map.beacon,map.finish})
+        for(double at:{map.beacon,map.second,map.finish})
         {
+            if(!at) continue;
             Vec p{at,34,map.ground(at)};
             bool end=at==map.finish;
             double h=end ? 180 : 90;
@@ -749,10 +762,10 @@ struct Garden
                 {
                     double u=double(j)/bands,t=double(k)/steps;
                     double x=f.x+(u-.5)*f.width*(1.+.21*t*t);
-                    double flutes=3*std::sin(u*59)+1.4*std::sin(u*123+3*t);
+                    double flutes=1.3*std::sin(u*59+4*t)+.6*std::sin(u*123+3*t);
                     double y=545-f.width*1.15+72*std::exp(-21*t)-64*t+flutes;
                     double z=f.top+8-(f.top+474)*t*t;
-                    Vec normal=Vec{1.3*std::cos(u*59),-1,(1512*std::exp(-21*t)+64)/(1+2*t*(f.top+474))}.unit();
+                    Vec normal=Vec{ .24*std::cos(u*59+4*t),-1,(1512*std::exp(-21*t)+64)/(1+2*t*(f.top+474))}.unit();
                     int v=m.vertex({x,y,z},normal,Paint{0x529cb1,.24});
                     m.vertices[v].u=u;
                     m.vertices[v].v=t;

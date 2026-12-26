@@ -16,6 +16,9 @@ int main()
     auto inspect=[&](const Mesh& m)
     {
         assert(!m.vertices.empty() && m.indices.size()%3==0);
+        assert(m.wind.empty() || m.wind.size()==m.vertices.size());
+        for(auto w:m.wind)
+            assert(std::isfinite(w.x+w.y+w.z) && w.x>=0 && w.z>=0);
         ++parts;
         vertices+=m.vertices.size();
         triangles+=m.indices.size()/3;
@@ -27,6 +30,16 @@ int main()
         }
         for(int i:m.indices) assert(i>=0 && size_t(i)<m.vertices.size());
     };
+    for(int season:{0,1})
+    {
+        Garden palm(1,season);
+        palm.palm({10,20,0},300);
+        inspect(palm.trunks);
+        inspect(palm.fronds);
+        assert(palm.trunks.wind.front().x==0);
+        assert(palm.trunks.wind.back().x==palm.fronds.wind.front().x);
+        assert(palm.trunks.wind.back().y==palm.fronds.wind.front().y);
+    }
     for(int x=-512;x<c.finish+400;x+=512)
     {
         Garden part(unsigned(x+555));
@@ -69,7 +82,9 @@ int main()
         weather.precipitation();
         inspect(weather.m);
         trees.tree({},196);
-        inspect(trees.m);
+        // Palm ribs and fruit now share the animated frond mesh.
+        if(season==1) inspect(trees.trunks);
+        else inspect(trees.m);
         if(season!=3) inspect(trees.fronds);
         if(season==1)
         {
