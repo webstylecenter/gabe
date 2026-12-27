@@ -12,23 +12,41 @@ constexpr double tau=6.283185307179586;
 struct Point { double x=0, z=0; };
 struct Shelf { double left, right, z; };
 struct Loop { double x, radius, elevation=0; };
-enum class Kind { Crab, Wasp, Fish, Crawler };
-struct Foe { Kind kind; double z; };
+enum class Kind { Crab, Wasp, Fish, Crawler, Ambush, Missile };
+struct Foe { Kind kind; double z; int range=128, hover=24; };
 struct Deck
 {
     double left,right,a,b;
-    int type; // ledge, bridge, lift, shuttle, fixed stone
-    double shift(double tick) const { return type==3 ? 46*std::sin(tick*.032+left*.027) : 0.; }
-    double depth() const { return type==0 ? 32. : type==1 ? 16. : 21.; }
+    int type; // 0 terrain, 1 bridge, 2 lift, 3 shuttle, 4 stone, 5 drop,
+              // 6 pendulum, 7 collapsing lip, 8 spike drum, 9 wall, 10 rock, 11 pass-through turf
+    double radius=0; // Pendulum length, or initial drum phase
+    int spikePhase(int tick) const { return (tick/8+int(radius))%8; }
+    bool terrain() const { return type==0 || type==11; }
+    // 12 is a piston extending underground, 13 is a fixed stone pier.
+    bool pier() const { return type==12 || type==13; }
+    bool solid() const { return type==0 || (type>=8 && type<=10) || pier(); }
+    int pieces() const { return type==1 || type==7 ? int((right-left)/16) : type==9 ? 4 : 1; }
+    double angle(double tick) const { return tau*.25*std::cos(tick*.032); }
+    double shift(double tick) const
+    {
+        if(type==6) return radius*std::sin(angle(tick));
+        return type==3 ? 64*std::sin(tick*.032+left*.027) : 0.;
+    }
+    double depth() const { return pier() ? 224 : type==9 ? 64 : type==0 || type>=7 ? 32 : type==1 ? 16 : 21; }
     double height(double x,double tick,double load) const
     {
         double u=std::clamp((x-left)/(right-left),0.,1.);
-        if(type==2) return a+60*std::sin(tick*.032+left*.027);
-        if(type==1) return a-load*std::sin(u*tau*.5);
+        if(type==6) return a-radius*std::cos(angle(tick));
+        if(type==2 || type==12) return a+64*std::sin(tick*.032+left*.027);
+        if(type==1) return a-load*4*u*(1-u);
         return a+(b-a)*u;
     }
 };
-struct Fall { double x, top, width; };
+struct Fall
+{
+    double x, top, width;
+    double lip(bool hill) const { return hill ? 146 : 545-width*1.15; }
+};
 
 // Same file reader in the game and the headless tests. Only commit a valid course.
 struct Course
@@ -38,6 +56,7 @@ struct Course
     std::vector<Point> profile, trail;
     std::vector<Shelf> shelves;
     std::vector<Loop> loops;
+    std::vector<Point> launches;
     std::vector<Fall> falls;
     std::vector<double> pads, boosts, guards;
 
@@ -46,8 +65,29 @@ struct Course
     std::vector<Shelf> tunnels;
     std::vector<Foe> foes;
     std::vector<Point> spikes,boxes,posts,treeSprings;
+    std::vector<Point> teeth,wallTeeth,bumpers;
     std::vector<double> springZ,palmBoxes;
     bool palmBox(double at) const { return std::find(palmBoxes.begin(),palmBoxes.end(),at)!=palmBoxes.end(); }
+    // Back walls sit behind the playable lanes. The grass shelves
+    // above them retain their directional contact tests.
+    std::vector<Shelf> grottoes,climbs;
+    bool climbing(double at) const
+    {
+        for(auto t:climbs) if(at>=t.left && at<t.right) return true;
+        return false;
+    }
+    bool tubeFloor(double x) const
+    {
+        for(auto t:tunnels)
+            if(t.z && x>=t.left && x<t.right && std::abs(ground(t.left)-t.z)<1) return true;
+        return false;
+    }
+    bool byFalls(double x,double margin) const
+    {
+        if(hill()) for(auto f:falls)
+            if(std::abs(f.x-x)<f.width*.5+margin) return true;
+        return false;
+    }
     bool covered(double x) const
     {
         for(auto t:tunnels) if(x>=t.left && x<=t.right) return true;
@@ -79,7 +119,7 @@ struct Course
     {
         double top=passage.z+256;
         for(auto d:decks)
-            if(!d.type && at>=d.left && at<=d.right)
+            if(d.terrain() && at>=d.left && at<=d.right)
             {
                 double h=d.height(at,0,0);
                 if(h>=passage.z+128) top=std::min(top,h);
@@ -171,7 +211,7 @@ struct Course
                 if(std::abs(l.x-loops[j].x)<l.radius+loops[j].radius+60) return "Loops overlap";
         }
         for(auto f:falls)
-            if(f.x<0 || f.x>finish || f.top< -100 || f.top>780 || f.width<48 || f.width>420)
+            if(f.x<0 || f.x>finish || f.top< -100 || f.top>780 || f.width<48 || f.width>(hill()?512:420))
                 return "Invalid waterfall";
         return {};
     }

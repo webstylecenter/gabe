@@ -59,4 +59,6 @@ Thumbs.db
 # Private local fan adaptation
 /LocalFan/
 /Content/Courses/Runner.bin
+/Content/Courses/Crab.bin
+/Content/Courses/Pilot.bin
 /Source/Gale/HillData.inl

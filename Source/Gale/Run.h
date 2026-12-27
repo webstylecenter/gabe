@@ -35,10 +35,12 @@ struct Run
         map=std::move(saved);
         z=map.ground(0);
         taken.resize(map.trail.size());
+        trigger.assign(map.decks.size(),-1);
+        bump.assign(map.boxes.size(),-1);
         sag.resize(map.decks.size());
         opened.resize(map.boxes.size());
         for(size_t i=0;i<map.foes.size();++i)
-            patrols.push_back({map.guards[i],map.foes[i].z,-1,0,int(i%45)});
+            patrols.push_back({map.guards[i],map.foes[i].z,-1,0,0,0,map.foes[i].kind==Kind::Ambush || map.foes[i].kind==Kind::Missile});
         dead.resize(map.guards.size());
         cleared.resize(map.loops.size());
     }
@@ -59,11 +61,14 @@ struct Run
     {
         events.push_back({Cue::Hit,center()});
         support=chuteIndex=-1;
+        launchTime=0;
         shots.clear();
         if(!rings)
         {
             if(--lives==0) { restart(); return; }
             x=respawn ? respawn : checkpoint ? map.beacon : 0;
+            std::fill(trigger.begin(),trigger.end(),-1);
+            std::fill(bump.begin(),bump.end(),-1);
             arenaTime=hitDelay=0;
             health=8;
             z=respawn ? respawnZ : map.ground(x);
@@ -309,7 +314,9 @@ struct Run
         if(rings>=bonusAt) { ++lives; bonusAt+=100; }
         for(size_t i=0;i<dead.size();++i)
         {
-            if(dead[i] || std::abs(map.guards[i]-p.x)>130) continue;
+            if(dead[i] || (map.hill() ? (!patrols[i].active || patrols[i].hidden) : std::abs(map.guards[i]-p.x)>130)) continue;
+            if(map.hill() && (map.foes[i].kind==Kind::Missile || map.foes[i].kind==Kind::Ambush)
+               && patrols[i].reveal()<1) continue;
             Point g=guard(i);
             if(std::hypot(p.x-g.x,p.z-g.z)>=30) continue;
             if(attack || rolling || charge>0)

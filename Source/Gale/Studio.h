@@ -492,8 +492,10 @@ struct Garden
     {
         for(int x=lo;x<hi;x+=16)
         {
+            if(map.tubeFloor(x)) continue;
             Vec p{x*1.,-48,map.ground(x)},q{x+16.,-48,map.ground(x+16)};
-            m.quad(p,q,q-front*103,p-front*103,leaf);
+            if(!map.hill() || std::abs(q.z-p.z)<=32)
+                m.quad(p,q,q-front*103,p-front*103,leaf);
         }
     }
 
@@ -502,6 +504,7 @@ struct Garden
     {
         for(int x=lo;x<hi;x+=16)
         {
+            if(map.tubeFloor(x)) continue;
             double a=map.ground(x),b=map.ground(x+16);
             Vec p{x*1.,-48,a},q{x+16.,-48,b};
             double shade=1+.07*std::sin(x*.048)+.04*std::sin(x*.017);
@@ -511,7 +514,10 @@ struct Garden
                     Paint top=season==3 ? Paint{0xe3f6ff,.83} : season==2 ? Paint{0xb65a1d} : soil[i];
                     m.quad(bankEdge(p,i+1),bankEdge(q,i+1),bankEdge(q,i),bankEdge(p,i),(i<2?top:soil[i]).tint(shade));
                 }
-            if(map.covered(x)) continue;
+            if(map.covered(x) || map.byFalls(x,78) || (map.hill() && std::abs(a-b)>32)) continue;
+            bool cave=false;
+            for(auto g:map.grottoes) if(x>=g.left-48 && x<=g.right+48) cave=true;
+            if(cave) continue;
             if(season<2 && x%112==0 && std::abs(x)>48 && randIn(0,1)<.46)
             {
                 double offset=randIn(-23,23);
@@ -533,13 +539,19 @@ struct Garden
         };
         for(int x=lo;x<hi;x+=8)
         {
+            if(map.tubeFloor(x)) continue;
+            if(map.hill() && x%16==0)
+            {
+                Vec p{x*1.,-48,map.ground(x)},q{x+16.,-48,map.ground(x+16)};
+                if(std::abs(q.z-p.z)>32) m.quad(p,q,q-front*103,p-front*103,bark);
+            }
             for(double d=18;d<162;d+=8)
                 m.quad(point(x,d+8),point(x+8,d+8),point(x+8,d),point(x,d),bark);
             m.quad({double(x),-47,-620},{x+8.,-47,-620},point(x+8,162),point(x,162),bark);
         }
     }
 
-    void circuit(Vec p,double r)
+    void circuit(Vec p,double r,bool capped=false)
     {
         // Recess both lower ends behind the main lane to keep its crossing readable.
         p=p+up*r;
@@ -551,6 +563,12 @@ struct Garden
         {
             double a=tau*i/120,b=tau*(i+1)/120;
             m.quad(at(a,0,-13),at(b,0,-13),at(b,0,25),at(a,0,25),i%4 ? carbon : steel);
+            if(capped && std::cos((a+b)*.5)<-.68)
+            {
+                Vec v=at(a,0,-13),w=at(b,0,-13);
+                m.quad(v,w,{w.x,w.y,p.z+r},{v.x,v.y,p.z+r},bark);
+                continue;
+            }
             m.quad(at(a,15,-13),at(a,15,25),at(b,15,25),at(b,15,-13),steel);
             m.quad(at(a,15,-13),at(b,15,-13),at(b,0,-13),at(a,0,-13),i%5 ? copper : ivory);
             for(double d:{-14.,25.})
@@ -578,7 +596,7 @@ struct Garden
 
     void track(const Course& map)
     {
-        for(auto l:map.loops) circuit({l.x,0,map.loopBase(l)},l.radius);
+        for(auto l:map.loops) circuit({l.x,0,map.loopBase(l)},l.radius,map.hill());
         for(auto s:map.shelves)
         {
             double w=s.right-s.left;
@@ -596,10 +614,10 @@ struct Garden
                 m.box(q-up*7+front*27,{20,2,5},mint);
             }
         }
-        for(size_t i=0;i<map.pads.size();++i)
+        for(size_t i=0;!map.hill() && i<map.pads.size();++i)
         {
             double x=map.pads[i];
-            Vec p{x,0,map.hill()?map.springZ[i]-8:map.ground(x)};
+            Vec p{x,0,map.ground(x)};
             m.tube(p-up*4,p+up*2,24,21,carbon,18);
             m.tube(p+up*2,p+up*8,15,15,steel,18);
             m.tube(p+up*8,p+up*11,20,20,mint,18);
@@ -685,6 +703,7 @@ struct Garden
         }
         for(auto f:map.falls)
         {
+            if(map.hill()) continue; // the bridge banks frame these falls
             Vec high{f.x,545,f.top};
             double depth=f.top+490;
             constexpr int edges=25;
@@ -733,6 +752,9 @@ struct Garden
             {
                 double x=-6400+54*i,y=-620+51*j;
                 double z=-441+3*std::sin(.015*x+.03*y)+1.4*std::cos(.028*x-.063*y);
+                // Recess the near water beneath the deep valley. Preserve the
+                // offshore horizon and waterfall pools behind the track.
+                if(map.hill()) z-=124*std::clamp((400-y)/240.,0.,1.);
                 Vec n{-.045*std::cos(.015*x+.03*y)+.0392*std::sin(.028*x-.063*y),
                       -.09*std::cos(.015*x+.03*y)-.0882*std::sin(.028*x-.063*y),1};
                 double shallows=.94+.21*std::sin(.003*x+.007*y)+.11*std::cos(.008*x-.013*y);
@@ -741,7 +763,7 @@ struct Garden
                 for(auto f:map.falls)
                 {
                     double dx=std::max(0.,std::abs(x-f.x)-.44*f.width);
-                    double dy=y-(545-f.width*1.15-64);
+                    double dy=y-(f.lip(map.hill())-64);
                     distance=std::min(distance,std::hypot(dx,dy)/128.);
                 }
                 m.vertices[waterIndex].v=distance;
@@ -761,11 +783,13 @@ struct Garden
                 for(int j=0;j<=bands;++j)
                 {
                     double u=double(j)/bands,t=double(k)/steps;
-                    double x=f.x+(u-.5)*f.width*(1.+.21*t*t);
+                    double x=f.x+(u-.5)*f.width*(map.hill()?1.22+.04*t*t:1.+.21*t*t);
                     double flutes=1.3*std::sin(u*59+4*t)+.6*std::sin(u*123+3*t);
-                    double y=545-f.width*1.15+72*std::exp(-21*t)-64*t+flutes;
-                    double z=f.top+8-(f.top+474)*t*t;
-                    Vec normal=Vec{ .24*std::cos(u*59+4*t),-1,(1512*std::exp(-21*t)+64)/(1+2*t*(f.top+474))}.unit();
+                    double curl=map.hill()?21.:72.;
+                    double y=f.lip(map.hill())+curl*std::exp(-21*t)-64*t+flutes;
+                    double drop=f.top+(map.hill()?590:474);
+                    double z=f.top+8-drop*t*t;
+                    Vec normal=Vec{ .24*std::cos(u*59+4*t),-1,(21*curl*std::exp(-21*t)+64)/(1+2*t*drop)}.unit();
                     int v=m.vertex({x,y,z},normal,Paint{0x529cb1,.24});
                     m.vertices[v].u=u;
                     m.vertices[v].v=t;

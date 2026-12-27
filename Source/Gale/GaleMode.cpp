@@ -8,6 +8,7 @@
 #include "Components/ExponentialHeightFogComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Engine/Canvas.h"
+#include "UnrealClient.h"
 #include "Engine/Engine.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
@@ -18,6 +19,7 @@
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 #include "Misc/Paths.h"
+#include "Serialization/MemoryReader.h"
 #include "Modules/ModuleManager.h"
 #include "InputCoreTypes.h"
 #include "ProceduralMeshComponent.h"
@@ -33,6 +35,36 @@ constexpr double Unit=4;
 V At(double X,double Z,double Depth=0) { return V(X,Depth,Z)*Unit; }
 V FromArt(Art::Vec A) { return V(A.x,-A.y,A.z); }
 constexpr int32 Capacity=128;
+template<size_t Count>
+bool LoadStatue(const TCHAR* file,Art::Mesh (&parts)[Count])
+{
+    TArray<uint8> data;
+    if(!FFileHelper::LoadFileToArray(data,*(FPaths::ProjectContentDir()/file))) return false;
+    FMemoryReader reader(data);
+    for(auto& m:parts)
+    {
+        uint32 count=0;
+        reader<<count;
+        if(!count || count%3 || count>100000 || reader.TotalSize()-reader.Tell()<28*int64(count)) return false;
+        for(uint32 i=0;i<count;++i)
+        {
+            float x,y,z,nx,ny,nz;
+            uint32 color;
+            reader<<x<<y<<z<<nx<<ny<<nz<<color;
+            m.vertex({x,y,z},{nx,ny,nz},Art::Paint{color,.31,.16});
+            if(i%3==2) m.tri(i-2,i-1,i);
+        }
+    }
+    return !reader.IsError();
+}
+}
+
+UProceduralMeshComponent* AGaleMode::BuildShip()
+{
+    Art::Mesh pilot[1];
+    if(LoadStatue(TEXT("Courses/Pilot.bin"),pilot))
+        return Model(Art::airship(std::move(pilot[0])));
+    return Model(Art::airship());
 }
 
 AGaleMode::AGaleMode()
@@ -71,9 +103,19 @@ UProceduralMeshComponent* AGaleMode::Model(const Art::Mesh& Geometry,bool Water,
         }
         else if(Terrain)
         {
+            // Project steep banks across their depth to avoid smearing
+            // the entire side of a pit with one texel of grass.
+            if((Horizontal && std::abs(Vertex.Normal.Z)<.4) || (!Horizontal && std::abs(Vertex.Normal.X)>.89))
+            {
+                Vertex.UV0=FVector2D(Source.p.y/88.,-Source.p.z/88.);
+                Vertex.Tangent=FProcMeshTangent(V::RightVector,false);
+            }
+            else
+            {
             Vertex.UV0=Horizontal ? FVector2D(Source.p.x/88.,-Source.p.y/88.)
-                                  : FVector2D(Source.p.x/325.,-Source.p.z/325.);
+                                  : FVector2D(Source.p.x/325.-std::floor(Geometry.vertices.front().p.x/325.),-Source.p.z/325.);
             Vertex.Tangent=FProcMeshTangent((V::ForwardVector-Vertex.Normal*Vertex.Normal.X).GetSafeNormal(),false);
+            }
         }
         bool Curtain=Water && C.rough>.15;
         Vertex.UV1=FVector2D(C.glow,Curtain ? 1. : 0.);
@@ -204,6 +246,7 @@ void AGaleMode::LoadTrack(int32 Slot)
     Root->RegisterComponent();
     Fans.Reset();
     Guards.Reset();
+    GuardParts.Reset();
     Reeds.Reset();
     RingPool.Reset();
     Particles.Reset();
@@ -215,6 +258,36 @@ void AGaleMode::LoadTrack(int32 Slot)
     {
         Run.x=std::clamp(double(ReviewX),0.,double(Run.map.finish));
         Run.z=Run.map.ground(Run.x);
+        int32 ReviewSteps=0;
+        int32 ReviewAct=0;
+        if(FParse::Value(FCommandLine::Get(),TEXT("GaleReplay="),ReviewAct) && ReviewAct>=1 && ReviewAct<=3)
+        {
+            FString commands;
+            FString path=FPaths::ProjectDir()/FString::Printf(TEXT("LocalFan/route%d.txt"),ReviewAct);
+            if(FFileHelper::LoadFileToString(commands,*path))
+            {
+                ReviewSteps=commands.Len()*8;
+                FParse::Value(FCommandLine::Get(),TEXT("GaleSteps="),ReviewSteps);
+                for(int32 j=0;j<FMath::Clamp(ReviewSteps,0,FMath::Min(4800,commands.Len()*8));++j)
+                {
+                    int action=commands[j/8]-'0';
+                    if(action<0 || action>7) break;
+                    Run.replayCommand(action,j%8);
+                }
+                UE_LOG(LogTemp,Display,TEXT("Gale replay %d tick %d position %.1f %.1f lives %d"),ReviewAct,Run.ticks,Run.x,Run.z,Run.lives);
+            }
+        }
+        else if(FParse::Value(FCommandLine::Get(),TEXT("GaleSteps="),ReviewSteps))
+        {
+            Run.vx=6;
+            for(int32 j=0;j<FMath::Clamp(ReviewSteps,0,1800);++j) Run.step({1});
+        }
+        int32 ReviewHeight=0;
+        if(FParse::Value(FCommandLine::Get(),TEXT("GaleHeight="),ReviewHeight))
+        {
+            Run.z=ReviewHeight;
+            Run.grounded=false;
+        }
         if(FParse::Param(FCommandLine::Get(),TEXT("GaleChute")))
             for(size_t i=0;i<Run.map.tunnels.size();++i)
             {
@@ -246,7 +319,7 @@ void AGaleMode::ResetView()
     Dice.Reset();
     Present(0);
 #if WITH_EDITOR
-    if(Run.chuteIndex>=0) Frozen=true;
+    if(Run.chuteIndex>=0 || FParse::Param(FCommandLine::Get(),TEXT("GaleStill"))) Frozen=true;
 #endif
 }
 
@@ -306,7 +379,7 @@ void AGaleMode::DressCoast(const Gale::Art::Garden& Vista)
     auto& Course=Run.map;
     for(double X=-420;X<Course.finish+420;X+=Jitter(42,95))
     {
-        if(Course.covered(X)) continue;
+        if(Course.covered(X) || Course.byFalls(X,24)) continue;
         double Ground=Course.ground(X);
         double W=Jitter(35,97),H=Jitter(25,57);
         Place(Stone+Stream.RandRange(0,5),At(X,Ground-32-H*.55,44),
@@ -382,7 +455,7 @@ void AGaleMode::DressCoast(const Gale::Art::Garden& Vista)
             for(int I=0;I<5;++I)
             {
                 double Height=I<3 ? -400+I*29. : F.top-(F.top+418)*(.33+.38*(I-3));
-                Art::Vec P{F.x,545-F.width*1.15-92-I*6,Height};
+                Art::Vec P{F.x,F.lip(Course.hill())-76-I*6,Height};
                 Art::Vec A{F.width*(I<3?1.18:.81),0,0},B{0,0,I<3?95.:165.};
                 int K=int(Wisps.vertices.size());
                 Wisps.quad(P-A-B,P+A-B,P+A+B,P-A+B,Art::chalk);
@@ -500,8 +573,26 @@ void AGaleMode::BuildCoast()
         Reeds.Add(Plant);
     }
     auto Drone=Art::sentinel();
+    Art::Mesh crab[3];
+    bool imported=Course.hill() && LoadStatue(TEXT("Courses/Crab.bin"),crab);
     for(size_t I=0;I<Run.dead.size();++I)
-        Guards.Add(Course.hill() ? Model(Art::machine(Course.foes[I].kind)) : Model(Drone));
+    {
+        bool detailed=imported && Course.foes[I].kind==Gale::Kind::Crab;
+        Guards.Add(detailed ? Model(crab[0]) : Course.hill() ? Model(Art::machine(Course.foes[I].kind)) : Model(Drone));
+        if(!Course.hill()) continue;
+        auto kind=Course.foes[I].kind;
+        auto moving=Art::machinePart(kind);
+        for(double side:{-1.,1.})
+        {
+            if(moving.indices.empty()) { GuardParts.Add(nullptr); continue; }
+            auto* part=Model(detailed ? crab[side<0?1:2] : moving);
+            part->AttachToComponent(Guards.Last().Get(),FAttachmentTransformRules::KeepRelativeTransform);
+            bool wing=kind==Gale::Kind::Wasp,wheel=kind==Gale::Kind::Crawler;
+            part->SetRelativeLocation(At(side*(wing?3.:9.),wing?9.:wheel?-9.:1.,wing?2.:0.));
+            if(!detailed) part->SetRelativeScale3D(V(side,1,1));
+            GuardParts.Add(part);
+        }
+    }
     BuildHill();
     Pilot=Model(Art::courier());
     Shell=Model(RunnerParts.Num()==5 ? Art::curled() : Art::tyre(true));
@@ -611,7 +702,7 @@ void AGaleMode::ShowMotes(double Time)
         {
             double U=std::fmod(J*.618+Time*(.6+.06*(J%6)),1.);
             double X=Fall.x+std::sin(J*1.72)*Fall.width*.49;
-            double Y=-545+Fall.width*1.15+24;
+            double Y=-Fall.lip(Run.map.hill())+24;
             Dot(2,At(X,Fall.top-9-U*U*(Fall.top+437),Y+58*U),1.+J%3,2.4,90);
             Dot(2,At(X+22*U,-431+U*(1-U)*237,Y+70+U*48),6*(1-U)+1,1,0);
         }
@@ -661,6 +752,15 @@ void AGaleMode::Tick(float Seconds)
         PC->ConsoleCommand(Balanced ? TEXT("r.ScreenPercentage 75") : TEXT("r.ScreenPercentage 100"),false);
         Notice(Balanced ? TEXT("TSR   /   75%") : TEXT("TSR   /   100%"));
     }
+#if WITH_EDITOR
+    if(!GIsEditor && FParse::Param(FCommandLine::Get(),TEXT("GaleCapture")))
+    {
+        static int frames=0;
+        if(frames==30 && FParse::Param(FCommandLine::Get(),TEXT("GaleJump"))) Pending=true;
+        if(++frames==80 || frames==114) FScreenshotRequest::RequestScreenshot(false);
+        if(frames==140) FPlatformMisc::RequestExit(false);
+    }
+#endif
     if(Frozen) return;
     if(Run.won)
     {
@@ -679,6 +779,9 @@ void AGaleMode::Tick(float Seconds)
     bool Down=PC->GetInputAnalogKeyState(EKeys::Gamepad_LeftY)<-.5f || Held(EKeys::Gamepad_DPad_Down)
         || Held(EKeys::S) || Held(EKeys::Down) || Held(EKeys::Gamepad_FaceButton_Right);
     bool Jump=Held(EKeys::SpaceBar) || Held(EKeys::Gamepad_FaceButton_Bottom);
+#if WITH_EDITOR
+    if(!GIsEditor && FParse::Param(FCommandLine::Get(),TEXT("GaleJump"))) Jump=true;
+#endif
     Pending |= Tap(EKeys::SpaceBar) || Tap(EKeys::Gamepad_FaceButton_Bottom);
     Debt+=std::min(double(Seconds),.25)*60;
     while(Debt>=1 && !Run.won)
@@ -709,7 +812,7 @@ void AGaleMode::Present(float Seconds)
         Tilt=PreviousAngle+std::remainder(Tilt-PreviousAngle,Gale::tau)*Lerp;
         Spin=FMath::Lerp(PreviousSpin,Spin,Lerp);
     }
-    if(Run.chuteIndex>=0) Position.Y=Unit*119;
+
     double Pitch=FMath::RadiansToDegrees(Tilt);
     V Axis=At(-std::sin(Tilt),std::cos(Tilt));
     V Center=Position+Axis*17;
@@ -750,24 +853,60 @@ void AGaleMode::Present(float Seconds)
         if(RingPool[Count]->IsVisible()) RingPool[Count]->SetVisibility(false);
     for(int I=0;I<Guards.Num();++I)
     {
-        bool Show=!Run.dead[I] && std::abs(Course.guards[I]-Run.x)<890;
-        if(Guards[I]->IsVisible()!=Show) Guards[I]->SetVisibility(Show);
+        bool Show=!Run.dead[I] && (Course.hill() ? Run.patrols[I].active && !Run.patrols[I].hidden && std::abs(Run.patrols[I].x-Run.x)<890 : std::abs(Course.guards[I]-Run.x)<890);
+        if(Guards[I]->IsVisible()!=Show) Guards[I]->SetVisibility(Show,true);
         if(!Show) continue;
         auto G=Run.guard(I);
         double nod=7*std::cos(2*T+I);
         if(Course.hill())
         {
             auto& foe=Run.patrols[I];
+            if(Run.ticks && std::abs(foe.previous.x-G.x)<10 && std::abs(foe.previous.z-G.z)<12)
+            {
+                G.x=FMath::Lerp(foe.previous.x,G.x,Lerp);
+                G.z=FMath::Lerp(foe.previous.z,G.z,Lerp);
+            }
             Guards[I]->SetRelativeScale3D(V(-foe.direction,1,1));
-            if(Course.foes[I].kind==Gale::Kind::Fish)
-                nod=(Run.ticks+I*47)%154>55 ? 180 : 0;
-            else if(foe.rest) nod=-12;
+            auto kind=Course.foes[I].kind;
+            if(kind==Gale::Kind::Missile || kind==Gale::Kind::Ambush)
+            {
+                double u=foe.reveal();
+                Guards[I]->SetRelativeScale3D(V(-foe.direction*u,u,u));
+                nod=foe.cruising ? 0. : 31.*foe.direction;
+            }
+            else if(kind==Gale::Kind::Fish)
+                nod=180.*std::clamp((foe.steps-75.)/12.,0.,1.);
+            else if(kind==Gale::Kind::Wasp)
+                nod=foe.rest && foe.reload ? -22.*foe.direction : 2*std::sin(T*14+I);
+            else if(kind==Gale::Kind::Crawler || kind==Gale::Kind::Crab)
+                nod=0;
+            for(int j=0;j<2;++j)
+            {
+                auto* part=GuardParts[2*I+j].Get();
+                if(!part) continue;
+                double side=j?1.:-1.;
+                double angle=0;
+                if(kind==Gale::Kind::Wasp)
+                    angle=side*(39.+34.*std::sin(T*51+I));
+                if(kind==Gale::Kind::Crab)
+                    angle=side*(foe.rest && foe.reload<=12 ? 24.*std::clamp(std::min(55.-foe.rest,foe.rest-12.)/10.,0.,1.) : 5.*std::sin(T*14+j*3.14));
+                if(kind==Gale::Kind::Crawler)
+                    angle=FMath::RadiansToDegrees(G.x/7.)*foe.direction;
+                part->SetRelativeRotation(R(angle,0,0));
+            }
         }
         Guards[I]->SetRelativeLocationAndRotation(At(G.x,G.z),R(nod,0,0));
     }
     ShowMotes(T);
     // Follow the player through the arc without locking onto its centre.
     V Target=Position+At(Run.loop>=0 ? 0 : Run.vx*10,123,460+std::abs(Run.vx)*6);
+    if(Run.launchTime>0)
+        Target=Position+At(50,123+Run.vz*6,535);
+    if(Run.chuteIndex>=0)
+    {
+        auto ahead=Run.chuteAhead(92);
+        Target=Position+At((ahead.x-Run.x)*.65,111+(ahead.z-Run.z-17)*.65,520);
+    }
 #if WITH_EDITOR
     // Repeatable camera sweep to inspect platform depth and texture stability.
     static const bool CheckPan=FParse::Param(FCommandLine::Get(),TEXT("GalePan"));

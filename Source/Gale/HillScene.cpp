@@ -11,12 +11,72 @@ namespace
 {
 FVector HillPos(double x,double z,double depth=0) {return FVector(x,depth,z)*4.;}
 constexpr double Joint[]={0,27,27,16,16};
+// A row of timber bungalows, with separate eaves, slats and shaded verandas.
+void Lagoon(Gale::Art::Mesh& m,double x,double y,int index)
+{
+    using namespace Gale::Art;
+    constexpr Paint timber{0x713b24},sunwood{0xc48143},shade{0x203949},teal{0x167978};
+    constexpr Paint roofs[]={{0x036e78},{0xaa4426},{0x30506b}};
+    Vec base{x,y,-327};
+    Paint shutters=index%2 ? teal : Paint{0x983722};
+    for(int j=-2;j<=2;++j)
+    {
+        Vec p=base+right*(j*58.)+front*92;
+        m.tube(p-up*158,p+up*30,5,4,timber,9);
+        m.tube(p+up*20,p+up*24,5,5,sunwood,9);
+        m.beam(p-up*58,p+right*(j>0?-46:46),7,6,sunwood);
+        m.beam(p+up*14,p+up*14+right*58,4,4,timber);
+    }
+    m.box(base,{242,198,12},timber);
+    m.box(base+up*55,{174,119,102},sunwood);
+    for(double side:{-1.,1.})
+    {
+        Vec a=base+up*100+right*(side*126);
+        Vec b=base+up*193+right*(side*4);
+        for(int k=0;k<8;++k)
+        {
+            Vec u=a+(b-a)*(k/8.),v=a+(b-a)*((k+1)/8.);
+            m.quad(u+front*88,v+front*88,v-front*88,u-front*88,roofs[index%3].tint(.85+.07*(k%3)));
+            m.beam(u+front*88,u-front*88,4,4,roofs[index%3]);
+            m.beam(u+front*89,v+front*89,7,6,ivory);
+        }
+        Vec post=base+right*(side*88)+front*74;
+        m.tube(post,post+up*110,5,4,timber,8);
+        Vec window=base+right*(side*52)+up*62+front*61;
+        m.box(window,{45,6,52},shutters);
+        m.box(window+front*4,{35,3,41},shade);
+        for(int j=-2;j<=2;++j) m.box(window+front*6+up*(8.*j),{37,4,2},shutters);
+        Vec lamp=post+up*84+front*7;
+        m.box(lamp,{8,9,16},core);
+        m.box(lamp+up*9,{12,12,4},bronze);
+    }
+    for(int j=0;j<10;++j)
+        m.box(base+up*(109+8.*j),{204.-19*j,130,8},timber.tint(1+.12*(j%2)));
+    m.box(base+front*61+up*42,{37,6,80},shade);
+    m.box(base+up*193,{12,190,10},ivory);
+    if(index%2)
+    {
+        for(int k=-4;k<=4;++k)
+        {
+            Vec a=base+right*(k*17.)+front*62+up*91;
+            Vec b=a+front*49-up*18;
+            Paint canvas=k%2 ? chalk : Paint{0xe76232};
+            m.beam(a,b,17,3,canvas);
+            m.box(b-up*4,{17,3,9},canvas);
+        }
+    }
+    else
+    {
+        m.oval(base+front*66+up*136,{17,3,17},shade);
+        m.rim(base+front*69+up*136,17,3,ivory);
+    }
+}
 }
 
 void AGaleMode::BuildHill()
 {
     using namespace Gale::Art;
-    RunnerParts.Reset(); Planks.Reset(); Props.Reset(); Bullets.Reset(); Boss.Reset();
+    RunnerParts.Reset(); Planks.Reset(); SpringHeads.Reset(); Props.Reset(); Bullets.Reset(); Boss.Reset();
     Lantern=nullptr; LampCore=nullptr;
     TArray<uint8> Bytes;
     if(FFileHelper::LoadFileToArray(Bytes,*(FPaths::ProjectContentDir()/TEXT("Courses/Runner.bin"))))
@@ -61,7 +121,7 @@ void AGaleMode::BuildHill()
     {
         double floor=c.ground(b.x);
         for(auto d:c.decks)
-            if(!d.type && d.left<=b.x && d.right>=b.x && d.a<=b.z-78) floor=std::max(floor,d.a);
+            if(d.terrain() && d.left<=b.x && d.right>=b.x && d.a<=b.z-78) floor=std::max(floor,d.a);
         double h=std::max(96.,b.z-floor+12);
         Trees.palm({b.x,11,b.z+7-h},h,true);
     }
@@ -71,9 +131,87 @@ void AGaleMode::BuildHill()
         Model(Trees.fronds,false,PalmLeaves);
     }
     Mesh Static;
+    for(double origin:{1700.,8150.,9560.,14440.,17740.,21840.,25760.,28200.})
+    {
+        Mesh hamlet;
+        for(int j=0;j<4;++j)
+        {
+            double depth=795+210*std::cos(j*1.7+origin);
+            Lagoon(hamlet,origin+356*j,depth,j);
+            Vec p{origin+356*j,depth-102,-330};
+            hamlet.beam(p,{p.x,355,-330},32,9,bark);
+        }
+        for(int j=0;j<21;++j)
+        {
+            Vec a{origin-100+64*j,355,-330};
+            hamlet.box(a,{64,48,7},Paint{0x94582f});
+            hamlet.tube(a-up*180,a+up*26,4,4,bark,8);
+            hamlet.beam(a+up*19,a+up*19+right*64,3,3,ivory);
+        }
+        Model(hamlet);
+    }
+    // Low foreground rigging gives parallax without hiding the running lane.
+    for(double start:{-100.,1232.,2224.,6912.,8544.,9200.,14272.,16784.,17888.,20608.,26320.,28480.})
+    {
+        Mesh fence;
+        Vec previous;
+        for(int k=0;k<7;++k)
+        {
+            double x=start+k*93;
+            double z=c.ground(x);
+            Vec head{x,-82,z-18};
+            fence.tube(head-up*123,head,7,5,bark,10);
+            for(int j=0;j<3;++j) fence.tube(head-up*(5+j*3),head-up*(3+j*3),6,6,Paint{0xe4c089},10);
+            if(k && std::abs(previous.z-head.z)<52)
+            {
+                Vec last=previous-up*9;
+                for(int j=1;j<=10;++j)
+                {
+                    double t=j*.1;
+                    Vec q=previous+(head-previous)*t-up*(9+54*t*(1-t));
+                    fence.tube(last,q,1.35,1.35,Paint{0xc99459},6);
+                    last=q;
+                }
+            }
+            if(k%3==0)
+            {
+                Vec p=head+up*9;
+                fence.tube(p-up*9,p+up*8,4,4,Paint{0xffbc53,.23,0,3},8);
+                fence.tube(p+up*8,p+up*14,7,1,bronze,8);
+                for(double s:{-1.,1.}) fence.box(p+right*(s*4),{1.5,6,16},carbon);
+            }
+            previous=head;
+        }
+        Model(fence);
+    }
+    for(auto slope:c.climbs)
+    {
+        // Keep the passage open on the camera side.
+        Mesh arch;
+        for(double x=slope.left;x<slope.right;x+=8)
+        {
+            double end=std::min(x+8,slope.right);
+            Vec a{x,54,c.ground(x)},b{end,54,c.ground(end)};
+            arch.quad(a-up*12,b-up*12,b+up*112,a+up*112,Paint{0x364850});
+            arch.beam(a+up*106,b+up*106,88,10,bark);
+            arch.beam(a+up*16+front*2,b+up*16+front*2,4,4,mint);
+            if(int(x-slope.left)%48==0)
+            {
+                arch.tube(a,a+up*108,5,5,bronze);
+                arch.beam(a+up*100,a+up*100+front*88,7,7,bronze);
+                arch.oval(a+up*94+front*41,{7,9,3},core);
+            }
+        }
+        for(int j=0;j<3;++j)
+        {
+            Vec tip{slope.left-16.-16*j,0,slope.z+4};
+            for(double s:{-1.,1.}) arch.beam(tip,tip+Vec{-10,22*s,0},5,4,mint);
+        }
+        Model(arch);
+    }
     for(auto d:c.decks)
     {
-        if(!d.type)
+        if(d.terrain())
         {
             Vec a{d.left,0,d.a},b{d.right,0,d.b};
             // Vertical end faces prevent seams or protruding corners on inclines.
@@ -88,19 +226,69 @@ void AGaleMode::BuildHill()
                 Static.quad(p+side,p-side,s-side,s+side,paint);
                 Static.quad(q-side,q+side,r+side,r-side,paint);
             };
+            bool cap=false;
+            for(auto l:c.loops) if(d.left==l.x-128 && d.right==l.x+128 && d.a==l.elevation+192) cap=true;
+            if(cap) continue;
             layer(0,6,leaf);
             layer(6,10,Paint{0x426922});
             layer(10,d.depth(),bark);
             continue;
         }
-        int count=d.type==1 ? int((d.right-d.left)/16) : 1;
+        int count=d.pieces();
         for(int j=0;j<count;++j)
         {
             Mesh plank;
-            if(d.type==1)
+            if(d.pier())
+            {
+                double w=d.right-d.left;
+                plank.box({0,0,-114},{w,72,220},Paint{0x603826});
+                for(int row=0;row<9;++row)
+                {
+                    int cols=2+(row%2);
+                    for(int col=0;col<cols;++col)
+                        plank.box({w*((col+.5)/cols-.5),-36,-20.-24*row},
+                                  {w/cols-1,5.+(row+col)%3,23},
+                                  Paint{0xa46234}.tint(.72+.24*std::sin(col+row*7.)));
+                }
+                for(double u:{-1.,1.})
+                {
+                    plank.box({u*(w*.5-4),-40,-116},{5,4,212},bronze);
+                    if(d.type==12)
+                        for(int k=0;k<4;++k)
+                            plank.box({u*(w*.5-4),-43,-21.-42*k},{3,2,12},mint);
+                }
+                plank.box({0,0,-6},{w,82,7},Paint{0x486727});
+                plank.box({0,0,-2},{w,84,5},leaf);
+            }
+            else if(d.type==1)
             {
                 plank.tube({0,-39,-8},{0,39,-8},8,8,Paint{0xb36229},14);
                 plank.tube({0,-40,-8},{0,-41,-8},5,5,gold);
+            }
+            else if(d.type==7)
+            {
+                plank.box({0,0,-18},{16,76,28},j%2 ? bark : Paint{0x914921});
+                plank.box({0,0,-3},{16,77,6},leaf);
+            }
+            else if(d.type==8)
+            {
+                plank.tube({-64,0,0},{64,0,0},16,16,bark,18);
+                for(double u=-56;u<64;u+=16)
+                {
+                    plank.tube({u,0,13},{u,0,33},7,0.2,ivory);
+                    plank.tube({u-1,0,0},{u+1,0,0},16.5,16.5,gold);
+                }
+            }
+            else if(d.type==9)
+            {
+                plank.box({0,0,-8},{16,72,16},bark);
+                plank.box({0,-36,-8},{15,2,14},j%2 ? Paint{0xd57732} : Paint{0xa04720});
+            }
+            else if(d.type==10)
+            {
+                plank.oval({0,0,-17},{21,25,17},Paint{0x795897},8,6);
+                plank.oval({-7,-11,-19},{13,17,13},Paint{0x996cad},7,5);
+                plank.oval({9,-10,-22},{12,15,10},Paint{0x634584},7,4);
             }
             else
             {
@@ -109,6 +297,13 @@ void AGaleMode::BuildHill()
                 plank.box({0,-33,-10},{44,2,3},mint);
             }
             Planks.Add(Model(plank));
+            if(d.type==6)
+            {
+                Mesh chain;
+                for(double u=0;u<d.radius;u+=16) chain.rim({0,16,-u},7,2,gold,16);
+                chain.oval({0,16,0},{9,9,9},ruby);
+                Planks.Add(Model(chain));
+            }
         }
     }
     for(auto post:c.posts)
@@ -119,6 +314,58 @@ void AGaleMode::BuildHill()
         Static.rim(p+up*46,10,2,gold);
         Static.oval(p+up*46,{8,8,8},skyBlue);
     }
+    for(auto s:c.teeth)
+    {
+        Static.box({s.x,0,s.z+1},{15,52,4},steel);
+        for(double y:{-17.,0.,17.})
+            Static.tube({s.x,y,s.z+2},{s.x,y,s.z+32},6,.15,ivory,12);
+    }
+    for(auto s:c.wallTeeth)
+        for(double y:{-17.,0.,17.})
+            Static.tube({s.x,y,s.z},{s.x-32,y,s.z},6,.15,ivory,12);
+    for(auto s:c.bumpers)
+    {
+        Static.box({s.x+4,0,s.z+15},{10,52,28},ruby);
+        Static.box({s.x-1,0,s.z+15},{3,54,23},ivory);
+    }
+    for(size_t i=0;i<c.pads.size();++i)
+    {
+        Vec foot{c.pads[i],0,c.springZ[i]-8};
+        Static.tube(foot-up*2,foot+up*2,15,15,steel,20);
+        Mesh head;
+        auto coil=[](double t){return Vec{8*std::cos(3*Gale::tau*t),8*std::sin(3*Gale::tau*t),2+9*t};};
+        for(int j=0;j<48;++j) head.beam(coil(j/48.),coil((j+1)/48.),2,2,alloy);
+        head.tube(up*10,up*16,16,16,c.pads[i]==13792 ? ruby : gold,24);
+        head.tube(up*16,up*17,16,14,ivory,24);
+        SpringHeads.Add(Model(head));
+    }
+    // Tall flower clusters at the bank and the high steps in recording 1.
+    for(double x:{1712.,2119.,3018.,3276.,13888.})
+    {
+        Vec p{x,28,x==13888 ? 0. : c.ground(x)};
+        Static.tube(p,p+up*60,2,1.4,jade);
+        for(int j=0;j<5;++j)
+            Static.oval(p+up*(12+7*j)+right*(j%2 ? -6 : 6),{7,3,2},leaf);
+        Vec centre=p+up*61;
+        for(int j=0;j<10;++j)
+            Static.oval(centre+spoke(Gale::tau*j/10)*10,{4,2,4},Paint{0xffd534});
+        Static.oval(centre+front*2,{8,3,8},Paint{0x5c3614});
+    }
+    // A flat stone cap over the running arc, with room for the lower lane.
+    for(auto l:c.loops)
+    {
+        double top=l.elevation+2*l.radius;
+        Static.box({l.x,0,top-5},{256,76,10},Paint{0x914921});
+        for(int j=-8;j<8;++j)
+            Static.box({l.x+16*j+8,-38,top-5},{15.9,2,10},j%2 ? bronze : Paint{0xac5b2b});
+        for(double sign:{-1.,1.})
+            for(int j=0;j<32;++j)
+            {
+                double offset=4*j+2;
+                double h=std::min(86.,l.radius-std::sqrt(std::max(0.,l.radius*l.radius-offset*offset)));
+                if(h>10) Static.box({l.x+sign*offset,4,top-(10+h)*.5},{4,62,h-10},bark);
+            }
+    }
     for(auto s:c.spikes)
     {
         double base=s.z-16;
@@ -128,24 +375,152 @@ void AGaleMode::BuildHill()
     }
     Model(Static);
     auto* rock=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/CoastArt/M_cliff_side.M_cliff_side"));
+    // A recessed lip and two banks frame the water behind each bridge.
+    // These are scenery only, so the lower lane remains continuous.
+    Mesh banks;
+    for(auto f:c.falls)
+    {
+        double top=f.top+8;
+        double w=f.width*.5;
+        banks.quad({f.x-w-80,193,-600},{f.x+w+80,193,-600},
+                   {f.x+w+80,193,top},{f.x-w-80,193,top},bark);
+        for(double side:{-1.,1.})
+        {
+            auto edge=[&](double z,double extra)
+            {
+                double d=top-z;
+                return Vec{f.x+side*(w+extra+5*std::sin(d*.05)+3*std::sin(d*.18)),
+                           64+7*std::cos(.061*d+side)+extra*.29,z};
+            };
+            for(double z=top;z>-584;z-=16)
+            {
+                auto p=edge(z,0),q=edge(z-16,0);
+                Vec a=edge(z,99),b=edge(z-16,99);
+                if(side>0) banks.quad(q,b,a,p,bark);
+                else banks.quad(b,q,p,a,bark);
+            }
+        }
+    }
+    if(!banks.indices.empty()) Model(banks,false,rock);
+    for(auto cave:c.grottoes)
+    {
+        Mesh inset,trim;
+        // Seal the recessed pocket behind the two near-vertical banks.
+        if(c.ground(cave.left-16)>c.ground(cave.left)+64 && c.ground(cave.right+16)>c.ground(cave.right)+64)
+        {
+            double l=cave.left-32,r=cave.right+32;
+            double low=std::min(c.ground(cave.left),c.ground(cave.right))-32;
+            inset.quad({l,64,low},{r,64,low},{r,64,cave.z},{l,64,cave.z},bark);
+        }
+        for(double x=cave.left;x<cave.right;x+=8)
+        {
+            double end=std::min(cave.right,x+8);
+            double ceiling=cave.z;
+            for(auto d:c.decks)
+                if(d.terrain() && x>=d.left && x<d.right && std::abs(d.a-cave.z)<100)
+                    ceiling=d.height(x,0,0);
+            for(double z=std::floor(std::min(c.ground(x),c.ground(end))/16)*16-32;z<ceiling;z+=16)
+            {
+                double hi=std::min(ceiling,z+16);
+                auto face=[](double u,double h)
+                {
+                    // Recess the rear wall independently of the continuous player lane.
+                    return Vec{u,103+17*std::sin(u*.023)+6*std::sin(u*.093+h*.041)+4*std::cos(h*.14),h};
+                };
+                inset.quad(face(x,z),face(end,z),face(end,hi),face(x,hi),bark);
+            }
+            if(int(x-cave.left)%96==48 && ceiling-c.ground(x)>78)
+            {
+                Vec foot{x,65,c.ground(x)},cap{x,65,ceiling-18};
+                trim.tube(foot,cap,9,7,Paint{0x523137},8);
+                trim.box(cap,{24,14,9},bronze);
+                trim.box(foot+up*10,{23,14,20},Paint{0x704027});
+            }
+        }
+        Model(inset,false,rock);
+        if(!trim.indices.empty()) Model(trim);
+    }
     for(auto t:c.tunnels)
     {
         if(t.z!=0)
         {
-            Mesh wall;
+            // Cut the actual swept cross-section out of the rock, including
+            // both parallel chutes in act one. Art Y runs away from the camera.
             double low=t.z-(t.right-t.left)-32;
-            for(double x=t.left;x<t.right;x+=8)
+            bool upper=false;
+            std::vector<Gale::Point> samples;
+            for(auto other:c.tunnels)
             {
-                double end=x+8;
-                Vec a{x,-76,c.roof(t,x)-6},b{end,-76,c.roof(t,end)-6};
-                Vec foot{x,-76,low},next{end,-76,low};
-                Vec back{0,145,0};
-                wall.quad(foot,next,b,a,bark);
-                wall.quad(a,b,b+back,a+back,leaf);
-                if(x==t.left) wall.quad(foot,a,a+back,foot+back,bark);
-                if(end==t.right) wall.quad(next,next+back,b+back,b,bark);
+                if(!other.z || other.left!=t.left || other.right!=t.right) continue;
+                if(other.z<t.z) upper=true;
+                for(int j=0;j<=int(other.right-other.left);++j)
+                    samples.push_back(Gale::Course::chute(other.left,other.z,j/256.));
             }
-            Model(wall,false,rock);
+            if(!upper)
+            {
+                Mesh wall,edges;
+                double bottom=c.tubeFloor(t.left) ? -640 : low;
+                for(double x=t.left;x<t.right;x+=2)
+                {
+                    double end=x+2,top=c.roof(t,x),next=c.roof(t,end);
+                    for(auto other:c.tunnels)
+                        if(other.left==t.left && other.z>t.z)
+                        {
+                            top=std::max(top,c.roof(other,x));
+                            next=std::max(next,c.roof(other,end));
+                        }
+                    auto fill=[&](double a,double b,double h)
+                    {
+                        if(a>=b) return;
+                        for(double z=a;z<b;z+=16)
+                        {
+                            double hi=std::min(b,z+16);
+                            wall.quad({x,-46,z},{end,-46,z},{end,-46,hi==b?h:hi},{x,-46,hi},bark);
+                        }
+                        // Separate end material avoids stretching front UVs along depth.
+                        if(x==t.left || end==t.right)
+                        {
+                            double u=x==t.left ? x : end;
+                            for(double z=a;z<b;z+=16)
+                            {
+                                double hi=std::min(b,z+16);
+                                edges.quad({u,-46,z},{u,-46,hi},{u,48,hi},{u,48,z},
+                                    Paint{0x754128}.tint(.88+.12*std::cos(z*.3)));
+                            }
+                        }
+                    };
+                    // Each bend reverses X. Union disks along arc length so
+                    // the opening also follows the overhang inside the bend.
+                    std::vector<std::pair<double,double>> gaps;
+                    for(auto p:samples)
+                    {
+                        double dx=x+1-p.x;
+                        if(std::abs(dx)>20) continue;
+                        double half=std::sqrt(400-dx*dx);
+                        gaps.emplace_back(p.z+3-half,p.z+3+half);
+                    }
+                    std::sort(gaps.begin(),gaps.end());
+                    double cursor=bottom;
+                    for(auto gap:gaps)
+                    {
+                        fill(cursor,gap.first,gap.first);
+                        cursor=std::max(cursor,gap.second);
+                    }
+                    fill(cursor,top,next);
+                    edges.quad({x,-46,top},{end,-46,next},{end,48,next},{x,48,top},leaf);
+                }
+                // Behind the irregular cliff edge, close the line of sight
+                // to the ocean without putting geometry across either mouth.
+                if(c.tubeFloor(t.left))
+                    for(double u:{t.left,t.right})
+                    {
+                        double cap=c.ground(u)-10;
+                        wall.quad({u-26,-25,bottom},{u+26,-25,bottom},
+                                  {u+26,-25,cap},{u-26,-25,cap},bark);
+                    }
+                Model(wall,false,rock);
+                Model(edges);
+            }
         }
         Model(passage(c,t));
     }
@@ -162,7 +537,7 @@ void AGaleMode::BuildHill()
     Mesh pellet;
     pellet.oval({},{6,6,6},red);
     for(int j=0;j<24;++j) Bullets.Add(Model(pellet));
-    Boss.Add(Model(airship()));
+    Boss.Add(BuildShip());
     Mesh ball,chain;
     ball.oval({},{20,20,20},steel,24,16);
     ball.rim({0,-14,0},14,2,copper);
@@ -210,21 +585,68 @@ void AGaleMode::PresentHill(FVector Feet,double Pitch,double Time,bool Show)
     bool lit=Run.underground();
     Lantern->SetVisibility(lit);
     LampCore->SetVisibility(lit);
-    Lantern->SetRelativeLocation(Feet+HillPos(Run.chuteIndex>=0 ? 13 : 23*Run.facing,Run.chuteIndex>=0 ? 26 : 42,Run.chuteIndex>=0 ? 31 : 32));
+    if(Run.chuteIndex>=0)
+    {
+        auto p=Run.chuteAhead(23);
+        Lantern->SetIntensity(16500);
+        Lantern->SetRelativeLocation(Feet+HillPos(p.x-Run.x,p.z-Run.z,15));
+    }
+    else
+    {
+        Lantern->SetIntensity(6700);
+        Lantern->SetRelativeLocation(Feet+HillPos(23*Run.facing,Run.rolling?21:42,32));
+    }
     LampCore->SetRelativeLocation(Lantern->GetRelativeLocation());
     int k=0;
     for(size_t i=0;i<c.decks.size();++i)
     {
         auto d=c.decks[i];
-        if(!d.type) continue;
-        int count=d.type==1 ? int((d.right-d.left)/16) : 1;
+        if(d.terrain()) continue;
+        int count=d.pieces();
         for(int j=0;j<count;++j)
         {
             double at=d.left+(d.right-d.left)*(j+.5)/count;
-            Planks[k++]->SetRelativeLocation(HillPos(at+d.shift(Run.ticks),Run.deckTop(i,at)));
+            double px=at+d.shift(Run.ticks),pz=Run.deckTop(i,px);
+            // Match the interpolation used for the player's feet.
+            double frame=std::clamp(Time*60.,double(Run.ticks)-1.,double(Run.ticks));
+            if(d.type==2 || d.type==3 || d.type==6 || d.type==12)
+            {
+                px=at+d.shift(frame);
+                pz=d.height(at,frame,0);
+            }
+            auto* part=Planks[k++].Get();
+            int age=Run.fallTime(i,px);
+            part->SetVisibility(age<82);
+            if(d.type==9)
+            {
+                px=(d.left+d.right)*.5;
+                pz-=j*16;
+                if(age>=0) {px+=(j%2?1:-1)*age*2.;pz+=age*(4-j);}
+            }
+            if(d.type==8)
+            {
+                pz-=16;
+                part->SetRelativeRotation(FRotator(0,0,d.spikePhase(Run.ticks)*45.-22.5));
+            }
+            // Broken columns tumble behind the runner as the lane opens.
+            part->SetRelativeLocation(HillPos(px,pz,d.type==9 && age>=0 ? -62. : 0.));
+            if(d.type==6)
+                Planks[k++]->SetRelativeLocationAndRotation(HillPos(at,d.a-8),FRotator(FMath::RadiansToDegrees(d.angle(frame)),0,0));
         }
     }
-    for(int i=0;i<Props.Num();++i) Props[i]->SetVisibility(!Run.opened[i]);
+    for(int i=0;i<SpringHeads.Num();++i)
+    {
+        double t=Run.ticks-Run.springTick;
+        double extension=i==Run.springIndex ? std::max(0.,1.-std::abs(t-4.)/7.) : 0.;
+        SpringHeads[i]->SetRelativeLocation(HillPos(c.pads[i],c.springZ[i]-8));
+        SpringHeads[i]->SetRelativeScale3D(FVector(1,1,1+extension));
+    }
+    for(int i=0;i<Props.Num();++i)
+    {
+        Props[i]->SetVisibility(!Run.opened[i]);
+        auto b=c.boxes[i];
+        Props[i]->SetRelativeLocation(HillPos(b.x,b.z+Run.boxRise(i),c.palmBox(b.x)?-7:0));
+    }
     for(int i=0;i<Bullets.Num();++i)
     {
         bool active=i<int(Run.shots.size());
@@ -234,7 +656,7 @@ void AGaleMode::PresentHill(FVector Feet,double Pitch,double Time,bool Show)
     auto a=Run.craft(),b=Run.wreckingBall();
     for(int i=0;i<Boss.Num();++i)
     {
-        Boss[i]->SetVisibility(Run.health>0 && (i || !Run.hitDelay || Run.hitDelay%6<4));
+        Boss[i]->SetVisibility(Run.arenaTime>(i?90:0) && Run.health>0 && (i || !Run.hitDelay || Run.hitDelay%6<4));
         double t=i<2?double(i):(i-1)*.1;
         Boss[i]->SetRelativeLocation(HillPos(a.x+(b.x-a.x)*t,a.z+(b.z-a.z)*t));
     }
