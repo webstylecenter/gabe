@@ -40,7 +40,7 @@ struct Run
         sag.resize(map.decks.size());
         opened.resize(map.boxes.size());
         for(size_t i=0;i<map.foes.size();++i)
-            patrols.push_back({map.guards[i],map.foes[i].z,-1,0,0,0,map.foes[i].kind==Kind::Ambush || map.foes[i].kind==Kind::Missile});
+            patrols.push_back({map.guards[i],map.foes[i].z,map.foes[i].direction,0,0,0,map.foes[i].kind==Kind::Ambush || map.foes[i].kind==Kind::Missile});
         dead.resize(map.guards.size());
         cleared.resize(map.loops.size());
     }
@@ -59,17 +59,20 @@ struct Run
 
     void damage()
     {
+        if(invincible) return;
         events.push_back({Cue::Hit,center()});
+        if(barrier) {barrier=false;shield=120;stun=25;grounded=attack=rolling=false;support=loop=-1;vx=vx<0?2:-2;vz=4;return;}
         support=chuteIndex=-1;
-        launchTime=0;
+        bankSlip=launchTime=0;
         shots.clear();
         if(!rings)
         {
             if(--lives==0) { restart(); return; }
             x=respawn ? respawn : checkpoint ? map.beacon : 0;
+            std::fill(taken.begin(),taken.end(),0);
             std::fill(trigger.begin(),trigger.end(),-1);
             std::fill(bump.begin(),bump.end(),-1);
-            arenaTime=hitDelay=0;
+            arenaTime=hitDelay=defeat=shoes=0;bossX=96;
             health=8;
             z=respawn ? respawnZ : map.ground(x);
             vx=vz=charge=tilt=0;
@@ -135,7 +138,7 @@ struct Run
                 {
                     cleared[loop]=1;
                     ++completed;
-                    score+=500;
+                    if(!map.hill()) score+=500;
                     events.push_back({Cue::Lap,{x,z+18}});
                 }
                 loop=-1;
@@ -274,6 +277,8 @@ struct Run
         if(won) return;
         ++ticks;
         if(shield) --shield;
+        if(invincible) --invincible;
+        if(shoes) --shoes;
         if(cooldown) --cooldown;
         if(stun) { --stun; in={}; }
         move(in);
@@ -290,7 +295,7 @@ struct Run
         for(;it!=map.trail.end() && it->x<=p.x+24;++it)
         {
             auto i=it-map.trail.begin();
-            if(taken[i] || std::hypot(p.x-it->x,p.z-it->z)>=24) continue;
+            if(taken[i] || (map.hill() ? !touches(*it,6,6) : std::hypot(p.x-it->x,p.z-it->z)>=24)) continue;
             taken[i]=1;
             ++rings;
             events.push_back({Cue::Ring,*it});
@@ -311,19 +316,23 @@ struct Run
                 events.push_back({Cue::Ring,{d.x,d.z}});
             }
         }
-        if(rings>=bonusAt) { ++lives; bonusAt+=100; }
+        if(rings>=bonusAt && (!map.hill() || bonusAt<=200)) { ++lives; bonusAt+=100; }
         for(size_t i=0;i<dead.size();++i)
         {
             if(dead[i] || (map.hill() ? (!patrols[i].active || patrols[i].hidden) : std::abs(map.guards[i]-p.x)>130)) continue;
             if(map.hill() && (map.foes[i].kind==Kind::Missile || map.foes[i].kind==Kind::Ambush)
                && patrols[i].reveal()<1) continue;
             Point g=guard(i);
-            if(std::hypot(p.x-g.x,p.z-g.z)>=30) continue;
-            if(attack || rolling || charge>0)
+            if(map.hill() ? !hitsFoe(i) : std::hypot(p.x-g.x,p.z-g.z)>=30) continue;
+            if(attack || rolling || charge>0 || invincible)
             {
                 dead[i]=1;
-                score+=100<<std::min(3,chain++);
-                if(!grounded) vz=std::max(4.,-vz);
+                if(map.hill())
+                {
+                    score+=combo(++chain);
+                    if(!invincible) vz=vz>0 ? vz-1 : p.z>=g.z ? -vz : vz+1;
+                }
+                else {score+=100<<std::min(3,chain++);if(!grounded) vz=std::max(4.,-vz);}
                 events.push_back({Cue::Crash,g});
             }
             else if(!shield) { damage(); return; }
@@ -331,7 +340,7 @@ struct Run
         if(x>=map.finish && (!map.hill() || !health))
         {
             won=true;
-            score+=100*rings+std::max(0,6000-50*(ticks/60));
+            score+=100*rings+(map.hill()?timeBonus(ticks):std::max(0,6000-50*(ticks/60)));
             events.push_back({Cue::Goal,p});
         }
     }

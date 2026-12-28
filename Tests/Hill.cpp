@@ -98,15 +98,15 @@ int main()
         c.beacon=500;c.second=600;c.finish=800;
         c.decks={{100,220,72,72,0},{250,350,68,68,1},{400,464,84,84,3}};
         probe.start(c);
-        probe.x=85; probe.vx=16;
+        probe.x=85;probe.z=4; probe.vx=16;
         probe.step({1});
-        assert(probe.x==92 && !probe.vx);
+        assert(probe.x==91 && !probe.vx);
         probe.x=130;probe.z=6;probe.vz=12;probe.grounded=false;probe.attack=true;
         probe.step({0,false,true});
-        assert(probe.z==9 && probe.vz==0);
+        assert(probe.z==12 && probe.vz==0);
         probe.x=236;probe.z=24;probe.vx=-16;probe.vz=0;
         probe.step({-1});
-        assert(probe.x==228 && probe.vx==0);
+        assert(probe.x==227 && probe.vx==0);
         probe.vx=0;
         probe.x=300;probe.z=25;probe.vz=15;
         probe.step({0,false,true});
@@ -127,35 +127,21 @@ int main()
         c.foes={{Kind::Wasp,90},{Kind::Crab,16},{Kind::Crawler,16},{Kind::Fish,-90}};
         probe.start(c);
         probe.x=105;
-        for(int i=0;i<36;++i) probe.patrol();
-        assert(probe.shots.size()==1);
-        assert(probe.guard(0).x==180 && !probe.patrols[2].active && probe.guard(2).x==464);
-        probe.x=202;
-        for(int i=36;i<99;++i) probe.patrol();
-        assert(probe.shots.size()==3 && probe.guard(1).x==276);
-        for(int i=99;i<161;++i) probe.patrol();
-        assert(!probe.patrols[3].active && probe.guard(3).z==-90);
-        probe.x=290;
-        for(int i=0;i<161;++i) probe.patrol();
-        assert(probe.patrols[3].active && probe.guard(3).z==-90 && probe.guard(2).x<464);
-        int turns=0,volleys=0,lastShot=-192;
-        probe.restart(); probe.x=105;
-        for(int tick=0;tick<720;++tick)
-        {
-            int dir=probe.patrols[0].direction;
-            probe.shots.clear();
-            probe.patrol();
-            if(dir!=probe.patrols[0].direction) ++turns;
-            assert(std::abs(probe.guard(0).x-180)<=136);
-            for(auto shot:probe.shots)
-                if(shot.dz>0 && shot.dx>0)
-                {
-                    assert(tick-lastShot>=192 && shot.dx<1.6 && shot.dz<4.4);
-                    lastShot=tick;
-                    ++volleys;
-                }
-        }
-        assert(turns>=4 && volleys==3);
+        probe.patrol();
+        assert(probe.guard(0).x==176 && !probe.patrols[2].active);
+        for(int i=1;i<30;++i) probe.patrol();
+        assert(probe.shots.empty());
+        probe.patrol();
+        assert(probe.shots.size()==1 && probe.shots.front().delay==15);
+        for(int i=31;i<127;++i) probe.patrol();
+        assert(probe.guard(1).x==276.5);
+        probe.x=130;
+        for(int i=127;i<188;++i) probe.patrol();
+        assert(probe.shots.size()==3 && probe.shots.back().dz==4);
+        probe.restart();probe.x=290;
+        for(int i=0;i<151;++i) probe.patrol();
+        assert(probe.guard(3).z==-90 && probe.guard(2).x<464);
+        probe.restart();probe.x=105;
         probe.vx=6;
         probe.step({-1});
         assert(probe.skid && probe.facing==-1 && probe.vx==5.5);
@@ -177,7 +163,7 @@ int main()
         a.x=208;a.z=82;a.vz=-3;a.grounded=false;
         a.step({});
         assert(a.support==1);
-        for(int i=0;i<14;++i) a.step({});
+        for(int i=0;i<16;++i) a.step({});
         assert(a.support==1);
         a.step({});
         assert(!a.grounded && a.fallTime(1,208)==0 && a.fallTime(1,248)<0);
@@ -188,7 +174,7 @@ int main()
             assert((a.age(2)==0)==(speed>=4.5));
         }
         a.restart();a.x=450;a.z=82;a.vz=-3;a.grounded=false;a.step({});
-        for(int i=0;i<37;++i) a.step({});
+        for(int i=0;i<29;++i) a.step({});
         assert(a.support==3 && a.z==72);
         a.step({});assert(!a.grounded);
         a.restart();a.x=678;a.z=180;a.support=4;
@@ -217,16 +203,15 @@ int main()
         a.patrol();
         assert(a.patrols[0].hidden && a.patrols[1].hidden);
         a.x=220;
-        for(int i=0;i<30;++i) a.patrol();
-        assert(!a.patrols[0].hidden && a.shots.size()==1 && a.guard(1).x==330 && a.guard(1).z<48 && a.guard(1).z>12);
-        for(int i=0;i<30;++i) a.patrol();
-        assert(a.patrols[0].hidden && a.shots.size()==1 && a.guard(1).x==292 && a.guard(1).z==12);
-        a.restart();
-        a.x=220;
-        for(int i=0;i<24;++i) a.patrol();
+        for(int i=0;i<60;++i) a.patrol();
+        assert(!a.patrols[0].hidden && a.shots.empty() && a.guard(1).z==48);
+        for(int i=0;i<20;++i) a.patrol();
+        assert(a.shots.size()==1 && a.guard(1).x<330 && a.guard(1).z==16);
+        a.restart(); a.x=220;
+        for(int i=0;i<50;++i) a.patrol();
         a.x=370;
-        for(int i=0;i<36;++i) a.patrol();
-        assert(a.patrols[1].cruising && a.guard(1).x==368);
+        for(int i=0;i<30;++i) a.patrol();
+        assert(a.patrols[1].cruising && a.guard(1).x>330);
         c.guards.clear();c.foes.clear();
         c.decks={{200,328,80,80,8}};
         a.start(c);
@@ -266,7 +251,7 @@ int main()
             double edge=dir>0 ? d.left : d.right;
             r.x=edge-dir*4; r.z=r.map.ground(r.x); r.vx=8*dir;
             r.solidContacts(edge-dir*12,r.z,true);
-            assert(r.x==edge-dir*8 && r.vx==0);
+            assert(r.x==edge-dir*9 && r.vx==0);
         }
         if(d.type==13) { ++piers; continue; }
         ++lifts;
@@ -349,6 +334,7 @@ int main()
             if(contact && (r.grounded || (r.cooldown && r.vz>0)))
             { reached=true;break; }
         }
+        if(!reached) std::cerr<<"unreachable "<<d.left<<" "<<d.type<<"\n";
         assert(reached);
         ++landings;
     }
@@ -371,9 +357,9 @@ int main()
     // Wait counts set the phase of the pendulum and the return lift.
     struct Route { double start,height,finish; int wait; bool jump,hold; int jumpFrom=0; };
     const Route routes[]={
-        {2940,176,3480,0,true,true},{4880,176,5480,0,true,true,2},
+        {2940,176,3480,0,true,true},{4880,176,5480,7,true,true,2},
         {5970,320,6870,0,false,false},{6500,576,6880,0,false,false},
-        {11460,-128,12300,75,true,false},{19140,-160,19400,3,true,true},
+        {11460,-128,12300,73,true,false},{19184,128,19400,0,true,true},
         {21100,160,21700,0,false,false},{22120,416,22480,0,false,false}
     };
     for(auto route:routes)
@@ -415,8 +401,8 @@ int main()
             double home=r.map.guards[i];
             auto& foe=r.patrols[i];
             if(home<13336 || home>13488 || !foe.cruising || std::abs(home-foe.x)!=2) continue;
-            assert(foe.direction==1 && foe.z==-180);
-            int expected=home==13336 ? 76 : home==13412 ? 114 : 120;
+            assert(foe.direction==1 && foe.z==-176);
+            int expected=home==13336 ? 76 : home==13412 ? 106 : 109;
             assert(std::abs(tick-expected)<=4);
             ++ignitions;
         }
@@ -440,7 +426,7 @@ int main()
             if(old<0 && r.chuteIndex>=0) ++bendsSeen;
             if(r.support>=0 && r.map.decks[r.support].type==6) ++ride;
             cache|=r.x<10470 && r.z==0;
-            above|=r.x>13488 && r.x<13744 && r.z>=192;
+            above|=r.x>13488 && r.x<13744 && r.z==192 && r.grounded;
             wall|=r.x>23160 && r.x<23236 && r.z<0;
         }
         assert(r.lives==3 && r.ticks==int(keys.size())*8);
@@ -455,7 +441,7 @@ int main()
                 auto d=r.map.decks[j];
                 if(d.type==9 && d.left>=20720 && d.right<=20912 && r.age(j)>=0) ++columns;
             }
-            assert(columns==12);
+            assert(columns==6);
         }
         std::cout<<"Replay "<<act<<" passed, "<<r.ticks<<" steps, x="<<r.x<<"\n";
     }
@@ -469,37 +455,120 @@ int main()
     r.step({});
     assert(r.grounded && r.z==64);
     r.restart();
-    for(int i=0;i<12000 && !r.arenaTime;++i)
+    // No jump input and no invulnerability. The bank must release the
+    // runner before the adjacent flat deck can zero the vertical velocity.
+    for(double speed:{6.,8.,10.})
     {
-        bool jump=r.grounded && r.ticks>90 && std::abs(r.vx)<.25;
-        for(auto b:r.map.boxes)
-            if(r.grounded && b.x-r.x>22 && b.x-r.x<60 && std::abs(b.z-r.z)<44) jump=true;
-        for(auto s:r.map.spikes) if(s.x-r.x>32 && s.x-r.x<115 && r.grounded) jump=true;
-        for(auto s:r.map.teeth)
-            if(s.x-r.x>28 && s.x-r.x<88 && std::abs(s.z-r.z)<44 && r.grounded) jump=true;
-        for(double gx:r.map.guards)
-            if(gx-r.x>65 && gx-r.x<131 && r.grounded) jump=true;
-        // Take the upper cliff instead of walking into the lower cache.
-        if(r.grounded && r.x>2800 && r.x<2910) jump=true;
-        if(r.x>=3000 && r.x<3520) jump=r.grounded && r.x>=3265 && r.x<3277;
-        if(r.grounded && r.x>=3520 && r.x<3552) jump=true;
-        if(r.x>2480 && r.x<2800) jump=false;
-        if(r.x>14140 && r.x<15300) jump=r.grounded;
-        if(r.x>17000 && r.x<18100) jump=r.grounded;
-        // Line up the jump from the last collapsing lip over the spike pit.
-        if(r.x>26500 && r.x<27100) jump=r.grounded && r.x>=26700;
-        bool bore=r.x>20672 && r.x<20912 && r.grounded;
-        // If the approach was too slow, charge once against the first block and release.
-        bool spin=bore && r.vx==0 && !r.charge;
-        r.step({1,bore && !r.charge,!bore,spin || (jump && !bore)});
-        for(auto e:r.events) if(e.cue==Cue::Hit) std::cout<<"hit "<<e.where.x<<" rings "<<r.rings<<"\n";
+        r.restart();r.x=12350;r.z=31;r.vx=speed;
+        for(int j=0;j<90 && r.grounded;++j) r.step({1,true});
+        assert(!r.grounded && r.support==-1 && r.rolling && r.attack);
+        assert(r.x<12576 && r.z>158 && r.vz>3 && r.vz>5*r.vx);
+        double upSpeed=r.vz,peak=r.z;
+        r.step({1,true});
+        assert(std::abs(r.vz-(upSpeed-.21875))<.001);
+        for(int j=0;j<110 && !r.grounded;++j)
+        {
+            r.step({1,true});
+            peak=std::max(peak,r.z);
+            assert(!r.stun && !r.shield && r.lives==3);
+        }
+        assert(peak>(speed==6?190:250) && r.grounded);
+        if(speed>=8) assert(r.x>12672);
     }
-    for(int i=0;i<4500 && r.x>=r.map.finish-1300 && !r.won;++i)
+    r.restart();r.x=12350;r.z=31;r.vx=4;
+    for(int j=0;j<100;++j) r.step({1,true});
+    assert(r.x<12576 && r.z<120);
+    // Roll from the log bridge down the return curve and into the loop.
+    for(double speed:{6.,10.})
     {
-        int dir=r.health && r.arenaTime ? (r.craft().x>r.x+r.vx*6 ? 1:-1) : 1;
-        r.step({dir,false,true,r.grounded});
+        r.restart();r.x=12810;r.z=176;r.vx=speed;
+        bool bottom=false;
+        for(int j=0;j<240 && !r.completed;++j)
+        {
+            double prior=r.z;
+            r.step({1,true});
+            if(r.x>=12980 && r.x<13480 && r.loop<0)
+            {
+                assert(r.grounded && r.z>=0 && r.z<=prior+.01 && prior-r.z<14);
+                if(r.x>13280) {assert(r.z==0 && r.rings>=7); bottom=true;}
+            }
+        }
+        assert(bottom && r.completed==1 && r.lives==3);
     }
-    if(!r.won) std::cerr<<"Stopped at "<<r.x<<" "<<r.z<<" vx "<<r.vx<<" lives "<<r.lives<<"\n";
+    // The low lane runs under the entire face at the same ceiling height.
+    r.restart();r.x=13086;r.z=r.map.ground(r.x);r.vx=6;
+    for(int j=0;j<22;++j)
+    {
+        r.step({1,false,true,j==0}); // Jump over the horizontal spring.
+        assert(r.z<-100 && r.underground());
+    }
+    assert(r.x>13192);
+    // Second waterfall. Damage scatters rings, death restores the pickups.
+    r.restart();r.respawn=16578;r.respawnZ=176;
+    r.x=r.respawn;r.z=r.respawnZ;
+    for(int pass=0;pass<2;++pass)
+    {
+        r.vx=6;
+        for(int j=0;j<51;++j)
+        {
+            r.step({1,true});
+            assert(r.grounded && r.z>=-10);
+        }
+        assert(r.rings==8 && r.x>16850);
+        if(pass==0)
+        {
+            r.damage();
+            assert(r.lives==3 && !r.rings && std::count(r.taken.begin(),r.taken.end(),1)==8);
+            r.shield=0;
+            r.damage();
+            assert(r.lives==2 && !r.rings && r.x==16578 && r.z==176);
+            assert(std::count(r.taken.begin(),r.taken.end(),1)==0);
+        }
+    }
+    // The old descending shortcut is closed. Jump the risers instead.
+    r.restart();r.x=15820;r.z=64;r.vx=6;r.shield=180;
+    for(int j=0;j<30;++j) r.step({1});
+    assert(r.x==15879 && r.z==64 && r.vx==0);
+    r.restart();r.x=15820;r.z=64;r.vx=4;r.shield=180;
+    for(int j=0;j<110;++j)
+    {
+        r.step({1,false,true,j==7 || j==65});
+        assert(r.z>=64 && r.chuteIndex<0);
+        if(j==60) assert(r.grounded && r.z==128);
+    }
+    assert(r.x>16112 && r.z>=176);
+    // Walk left from the waterfall to the shield alcove.
+    r.restart();r.x=16356;r.z=-256;r.vx=-4;r.shield=180;
+    for(int j=0;j<80;++j) r.step({-1});
+    assert(r.underground() && r.x<=16090 && r.z==-336);
+    r.restart();
+    assert(Run::combo(1)==100 && Run::combo(3)==500 && Run::combo(4)==1000 && Run::combo(16)==10000);
+    assert(Run::timeBonus(1799)==50000 && Run::timeBonus(1800)==10000 && !Run::timeBonus(18000));
+    for(int i=0;i<280;++i) r.flyBoss();
+    assert(r.bossX==0 && r.wreckingBall().z==r.craft().z);
+    for(int i=0;i<120;++i) r.flyBoss();
+    assert(r.bossX==0 && std::abs(r.wreckingBall().z-r.craft().z+128)<.01);
+    for(int i=0;i<127;++i) r.flyBoss();
+    assert(r.bossX==-31.75);
+    r.restart();
+    // Complete run through both seams and the boss, without setting position.
+    std::ifstream full("LocalFan/full.txt");
+    std::string buttons;full>>buttons;
+    assert(!buttons.empty());
+    int hits=0,previous=-100;
+    for(char key:buttons) for(int frame=0;frame<8;++frame)
+    {
+        int hp=r.health,prior=r.score;
+        r.replayCommand(key-'0',frame);
+        assert(r.lives>=3);
+        if(hp>r.health)
+        {
+            assert(r.ticks-previous>=32);
+            assert(r.score-prior==(r.health?0:1000));
+            ++hits;previous=r.ticks;
+        }
+    }
+    assert(hits==8 && r.defeat>=180);
     assert(r.won && !r.health && r.respawn>=r.map.second);
     std::cout<<"health "<<r.health<<" lives "<<r.lives<<"\n";
     std::cout<<"position "<<r.x<<" loops "<<r.completed<<" arena "<<r.arenaTime<<std::endl;

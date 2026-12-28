@@ -13,7 +13,7 @@ struct Point { double x=0, z=0; };
 struct Shelf { double left, right, z; };
 struct Loop { double x, radius, elevation=0; };
 enum class Kind { Crab, Wasp, Fish, Crawler, Ambush, Missile };
-struct Foe { Kind kind; double z; int range=128, hover=24; };
+struct Foe { Kind kind; double z; int direction=-1; };
 struct Deck
 {
     double left,right,a,b;
@@ -21,23 +21,53 @@ struct Deck
               // 6 pendulum, 7 collapsing lip, 8 spike drum, 9 wall, 10 rock, 11 pass-through turf
     double radius=0; // Pendulum length, or initial drum phase
     int spikePhase(int tick) const { return (tick/8+int(radius))%8; }
-    bool terrain() const { return type==0 || type==11; }
+    // A concave bank has a flat underside over the independent low route.
+    bool descent() const { return type==15; }
+    bool bank() const { return type==14 || descent(); }
+    bool terrain() const { return type==0 || type==11 || bank(); }
     // 12 is a piston extending underground, 13 is a fixed stone pier.
     bool pier() const { return type==12 || type==13; }
-    bool solid() const { return type==0 || (type>=8 && type<=10) || pier(); }
-    int pieces() const { return type==1 || type==7 ? int((right-left)/16) : type==9 ? 4 : 1; }
+    bool solid() const { return type==0 || bank() || (type>=8 && type<=10) || pier(); }
+    int pieces() const { return type==1 || type==7 ? int((right-left)/16) : type==9 ? int((right-left)/4) : 1; }
+    double oscillation(double tick) const
+    {
+        double f=std::fmod(tick,256.);
+        double u=f<128 ? f : f-128;
+        double v=u*(u+1)/64;
+        if(u>64) v=128-(128-u)*(127-u)/64;
+        return (radius<0 ? -1 : 1)*(f<128 ? v-64 : 64-v);
+    }
     double angle(double tick) const { return tau*.25*std::cos(tick*.032); }
     double shift(double tick) const
     {
         if(type==6) return radius*std::sin(angle(tick));
-        return type==3 ? 64*std::sin(tick*.032+left*.027) : 0.;
+        return type==3 ? oscillation(tick) : 0.;
     }
-    double depth() const { return pier() ? 224 : type==9 ? 64 : type==0 || type>=7 ? 32 : type==1 ? 16 : 21; }
+    double depth() const { return (type==0 || bank()) && radius>0 ? radius : pier() ? 224 : type==9 ? 64 : type==0 || type>=7 ? 32 : type==1 ? 16 : 21; }
+    double underside(double top) const { return (bank()?a:top)-depth(); }
     double height(double x,double tick,double load) const
     {
         double u=std::clamp((x-left)/(right-left),0.,1.);
+        if(descent())
+        {
+            // Bridge landing, rounded shoulder, steep face and quarter pipe.
+            // Leave four horizontal units on the face so height stays single-valued.
+            double fromEnd=std::clamp(right-x,0.,right-left);
+            if(fromEnd<=80) return b+80-std::sqrt(6400-fromEnd*fromEnd);
+            if(fromEnd<84) return b+80+(fromEnd-80)*(a-b-96)/4;
+            double offset=std::max(0.,100-fromEnd);
+            return a-16+std::sqrt(256-offset*offset);
+        }
+        if(bank())
+        {
+            // Ease out of the downslope, then curl up the far wall.
+            double base=left+40;
+            if(x<base) return a*std::pow((base-std::max(left,x))/40.,2);
+            double t=std::clamp((x-base)/(right-base),0.,1.);
+            return b*std::pow(t,5);
+        }
         if(type==6) return a-radius*std::cos(angle(tick));
-        if(type==2 || type==12) return a+64*std::sin(tick*.032+left*.027);
+        if(type==2 || type==12) return a+oscillation(tick)*(type==12?.5:1);
         if(type==1) return a-load*4*u*(1-u);
         return a+(b-a)*u;
     }
@@ -66,6 +96,7 @@ struct Course
     std::vector<Foe> foes;
     std::vector<Point> spikes,boxes,posts,treeSprings;
     std::vector<Point> teeth,wallTeeth,bumpers;
+    std::vector<int> prizes,springPower;
     std::vector<double> springZ,palmBoxes;
     bool palmBox(double at) const { return std::find(palmBoxes.begin(),palmBoxes.end(),at)!=palmBoxes.end(); }
     // Back walls sit behind the playable lanes. The grass shelves

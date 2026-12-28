@@ -1,5 +1,8 @@
 #include "GaleMode.h"
 #include "Hill.h"
+#include "Components/AudioComponent.h"
+#include "Kismet/GameplayStatics.h"
+#include "Sound/SoundWaveProcedural.h"
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
 #include "Components/DirectionalLightComponent.h"
@@ -260,15 +263,15 @@ void AGaleMode::LoadTrack(int32 Slot)
         Run.z=Run.map.ground(Run.x);
         int32 ReviewSteps=0;
         int32 ReviewAct=0;
-        if(FParse::Value(FCommandLine::Get(),TEXT("GaleReplay="),ReviewAct) && ReviewAct>=1 && ReviewAct<=3)
+        if(FParse::Value(FCommandLine::Get(),TEXT("GaleReplay="),ReviewAct) && ReviewAct>=1 && ReviewAct<=5)
         {
             FString commands;
-            FString path=FPaths::ProjectDir()/FString::Printf(TEXT("LocalFan/route%d.txt"),ReviewAct);
+            FString path=FPaths::ProjectDir()/(ReviewAct==5 ? FString(TEXT("LocalFan/full.txt")) : ReviewAct==4 ? FString(TEXT("LocalFan/fight.txt")) : FString::Printf(TEXT("LocalFan/route%d.txt"),ReviewAct));
             if(FFileHelper::LoadFileToString(commands,*path))
             {
                 ReviewSteps=commands.Len()*8;
                 FParse::Value(FCommandLine::Get(),TEXT("GaleSteps="),ReviewSteps);
-                for(int32 j=0;j<FMath::Clamp(ReviewSteps,0,FMath::Min(4800,commands.Len()*8));++j)
+                for(int32 j=0;j<FMath::Clamp(ReviewSteps,0,FMath::Min(12000,commands.Len()*8));++j)
                 {
                     int action=commands[j/8]-'0';
                     if(action<0 || action>7) break;
@@ -280,7 +283,17 @@ void AGaleMode::LoadTrack(int32 Slot)
         else if(FParse::Value(FCommandLine::Get(),TEXT("GaleSteps="),ReviewSteps))
         {
             Run.vx=6;
-            for(int32 j=0;j<FMath::Clamp(ReviewSteps,0,1800);++j) Run.step({1});
+            // Review the Act 2 bank from its upper approach with no jump.
+            int32 RollSpeed=0;
+            bool roll=FParse::Value(FCommandLine::Get(),TEXT("GaleRoll="),RollSpeed);
+            if(roll)
+            {
+                Run.vx=FMath::Clamp(RollSpeed,1,16);
+                for(const auto& deck:Run.map.decks)
+                    if((deck.terrain() || deck.type==1) && deck.left<=Run.x && Run.x<deck.right)
+                        Run.z=FMath::Max(Run.z,deck.height(Run.x,0,0));
+            }
+            for(int32 j=0;j<FMath::Clamp(ReviewSteps,0,1800);++j) Run.step({1,roll});
         }
         int32 ReviewHeight=0;
         if(FParse::Value(FCommandLine::Get(),TEXT("GaleHeight="),ReviewHeight))
@@ -377,6 +390,35 @@ void AGaleMode::DressCoast(const Gale::Art::Garden& Vista)
     FRandomStream Stream(5187);
     auto Jitter=[&](double A,double B){ return A+(B-A)*Stream.FRand(); };
     auto& Course=Run.map;
+    if(Course.hill())
+    {
+        // Keep this outcrop independent of the random seed for the coastline.
+        FRandomStream Crag(3760);
+        for(auto D:Course.decks)
+        {
+            if(!D.terrain() || D.left<3760 || D.right>4016 || D.a<288) continue;
+            for(double X=D.left;X<D.right;X+=2.5)
+            {
+                double Z=D.height(X,0,0);
+                double H=Crag.FRandRange(5,11);
+                Place(Turf+Crag.RandRange(0,3),At(X,Z+.31*H,35),V(14,11,H),R(0,0,0));
+                Place(Turf+Crag.RandRange(0,3),At(X,Z+.32*H,-29),V(16,12,H),R(0,0,0));
+            }
+        }
+        for(double X=13196;X<13502;X+=2.5)
+        {
+            double H=Crag.FRandRange(5,10);
+            Place(Turf+Crag.RandRange(0,3),At(X,H*.31,36),V(14,11,H),R(0,0,0));
+            Place(Turf+Crag.RandRange(0,3),At(X,H*.31,-29),V(16,12,H),R(0,0,0));
+        }
+        for(int I=0;I<12;++I)
+        {
+            double X=I%2?3993:3781;
+            double Z=24+45*(I/2);
+            Place(Stone+I%6,At(X,Z,-42),V(66,48,74),R(0,I*43,0));
+            Place(Fern+I%4,At(X,Z+22,-23),V(44,40,25),R(0,I*73,0));
+        }
+    }
     for(double X=-420;X<Course.finish+420;X+=Jitter(42,95))
     {
         if(Course.covered(X) || Course.byFalls(X,24)) continue;
@@ -649,11 +691,49 @@ void AGaleMode::Emit()
         V Speed=At(std::cos(A)*Dir*2.7,std::sin(A)*Dir*2.7);
         Spawn(At(C.x,C.z,2)+At(Dice.FRandRange(-4,4),Dice.FRandRange(-7,7)),Speed,12,1);
     }
+    uint32 Played=0;
     for(auto Event:Run.events)
     {
         using Gale::Cue;
+        // Short original effects. Keep audio randomness out of the replay.
+        uint32 Bit=1u<<static_cast<unsigned>(Event.cue);
+        if(Run.map.hill() && !(Played&Bit) && GetWorld()->AllowAudioPlayback())
+        {
+            Played|=Bit;
+            constexpr int Rate=24000;
+            float StartHz=360, EndHz=980, Seconds=.15f, Noise=0;
+            switch(Event.cue)
+            {
+            case Cue::Ring: StartHz=1450; EndHz=2140; Seconds=.11f; break;
+            case Cue::Boost: StartHz=125; EndHz=1480; Seconds=.21f; break;
+            case Cue::Hit: StartHz=660; EndHz=80; Noise=.35f; break;
+            case Cue::Crash: StartHz=190; EndHz=42; Noise=.78f; Seconds=.23f; break;
+            case Cue::Save: StartHz=820; EndHz=1780; Seconds=.24f; break;
+            case Cue::Goal: case Cue::Lap: StartHz=220; EndHz=1820; Seconds=.33f; break;
+            default: break;
+            }
+            FRandomStream Fx(31);
+            TArray<int16> Samples;
+            Samples.SetNumUninitialized(FMath::RoundToInt(Seconds*Rate));
+            double Phase=0;
+            for(int32 N=0;N<Samples.Num();++N)
+            {
+                float U=float(N)/Samples.Num();
+                Phase+=2*PI*FMath::Lerp(StartHz,EndHz,U*(2-U))/Rate;
+                double Value=(1-Noise)*std::sin(Phase)+Noise*Fx.FRandRange(-1.f,1.f);
+                Samples[N]=int16(7900*Value*FMath::Min(1.f,N/64.f)*(1-U));
+            }
+            auto* Wave=NewObject<USoundWaveProcedural>();
+            Wave->SetSampleRate(Rate);
+            Wave->NumChannels=1;
+            Wave->Duration=Seconds;
+            Wave->bLooping=false;
+            Wave->QueueAudio(reinterpret_cast<const uint8*>(Samples.GetData()),Samples.Num()*sizeof(int16));
+            if(auto* Audio=UGameplayStatics::SpawnSound2D(this,Wave))
+                Audio->FadeOut(Seconds,0.f);
+        }
         if(Event.cue==Cue::Save) Notice(TEXT("CHECKPOINT"));
-        if(Event.cue==Cue::Lap) Notice(TEXT("FULL CIRCLE   +500"));
+        if(Event.cue==Cue::Lap) Notice(Run.map.hill()?TEXT("FULL CIRCLE"):TEXT("FULL CIRCLE   +500"));
         int Count=Event.cue==Cue::Ring ? 7 : Event.cue==Cue::Goal ? 90 : 22;
         for(int I=0;I<Count;++I)
         {

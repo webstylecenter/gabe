@@ -125,12 +125,18 @@ void AGaleMode::BuildHill()
         double h=std::max(96.,b.z-floor+12);
         Trees.palm({b.x,11,b.z+7-h},h,true);
     }
+    // The palms are rooted behind the ring trail on the upper lane.
+    Trees.palm({13282,31,-4},164);
+    Trees.palm({13403,30,-4},176);
+    Trees.bloom({13336,24,0},39);
+    Trees.bloom({13371,25,0},41);
+    Model(Trees.m);
     if(!Trees.trunks.indices.empty())
     {
         Model(Trees.trunks,false,PalmBark);
         Model(Trees.fronds,false,PalmLeaves);
     }
-    Mesh Static;
+    Mesh Static,bedrock;
     for(double origin:{1700.,8150.,9560.,14440.,17740.,21840.,25760.,28200.})
     {
         Mesh hamlet;
@@ -214,6 +220,29 @@ void AGaleMode::BuildHill()
         if(d.terrain())
         {
             Vec a{d.left,0,d.a},b{d.right,0,d.b};
+            bool approach=d.left>=11952 && d.right<=12400 && d.a<=64;
+            if(approach || d.bank() || (d.type==0 && d.radius>0))
+            {
+                double bottom=approach?-88.:d.a-d.depth();
+                // Use the collision curve at each edge, including the last
+                // steep section. End the rock at the lower passage ceiling.
+                double step=d.descent()?.5:2.;
+                for(double x=d.left;x<d.right;x+=step)
+                {
+                    double end=std::min(d.right,x+step);
+                    Vec p{x,-38,d.height(x,0,0)},q{end,-38,d.height(end,0,0)};
+                    Vec back{0,76,0},l{x,-38,bottom},r{end,-38,bottom};
+                    bool turf=d.descent()?x<d.right-100:!d.bank() || x<12496;
+                    Paint cap=turf ? leaf : Paint{0xb66e39};
+                    Static.quad(p,q,q+back,p+back,cap);
+                    Static.quad(p-up*6,q-up*6,q,p,turf?leaf:bronze);
+                    bedrock.quad(l,r,q-up*6,p-up*6,bark);
+                    bedrock.quad(l+back,r+back,r,l,bark);
+                    if(x==d.left) bedrock.quad(l+back,l,p,p+back,bark);
+                    if(end==d.right) bedrock.quad(r,r+back,q+back,q,bark);
+                }
+                continue;
+            }
             // Vertical end faces prevent seams or protruding corners on inclines.
             Vec side=front*38;
             auto layer=[&](double upper,double lower,Paint paint)
@@ -267,8 +296,19 @@ void AGaleMode::BuildHill()
             }
             else if(d.type==7)
             {
-                plank.box({0,0,-18},{16,76,28},j%2 ? bark : Paint{0x914921});
-                plank.box({0,0,-3},{16,77,6},leaf);
+                // Six independent cliff slices. A recessed foot and alternating
+                // stone courses keep the overhang readable from the side.
+                double step=(d.b-d.a)/count;
+                double u=d.radius<0 ? count-1-j : j;
+                for(int row=0;row<2+int(u*.56);++row)
+                {
+                    double y=36-1.3*row;
+                    plank.box({0,0,-13.-16*row},{16,y*2,16},bark);
+                    plank.box({0,-y,-13.-16*row},{15.8,4,15.8},
+                        Paint{(row+j)%2 ? 0x9f4b24u : 0xd78033u});
+                }
+                plank.box({0,0,-5},{16,77,5},jade);
+                plank.beam({-8,0,-2-step*.5},{8,0,-2+step*.5},78,4,leaf);
             }
             else if(d.type==8)
             {
@@ -335,7 +375,7 @@ void AGaleMode::BuildHill()
         Mesh head;
         auto coil=[](double t){return Vec{8*std::cos(3*Gale::tau*t),8*std::sin(3*Gale::tau*t),2+9*t};};
         for(int j=0;j<48;++j) head.beam(coil(j/48.),coil((j+1)/48.),2,2,alloy);
-        head.tube(up*10,up*16,16,16,c.pads[i]==13792 ? ruby : gold,24);
+        head.tube(up*10,up*16,16,16,c.springPower[i]==16 ? ruby : gold,24);
         head.tube(up*16,up*17,16,14,ivory,24);
         SpringHeads.Add(Model(head));
     }
@@ -375,6 +415,51 @@ void AGaleMode::BuildHill()
     }
     Model(Static);
     auto* rock=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/CoastArt/M_cliff_side.M_cliff_side"));
+    if(!bedrock.indices.empty()) Model(bedrock,false,rock);
+    // Act 1: the two offset shelves share a rock spine. Keep it behind
+    // the playable plane and leave both crumbling ends unsupported.
+    Mesh bluff;
+    auto terrace=[&](double left,double rightEdge,double low,double high)
+    {
+        auto face=[&](double x,double z)
+        {
+            double rim=std::min(x-left,rightEdge-x);
+            double ledge=std::clamp((high-z-12)/32.,0.,1.);
+            double relief=9*std::sin(.068*x+.023*z)+6*std::cos(.113*z-.035*x)
+                         +3*std::sin(.18*x+.21*z);
+            return Vec{x,24+ledge*(22+relief)+std::max(0.,18-rim),z};
+        };
+        for(double x=left;x<rightEdge;x+=8)
+        {
+            double end=std::min(x+8,rightEdge);
+            for(double z=low;z<high;z+=8)
+            {
+                double h=std::min(high,z+8);
+                Vec a=face(x,z),b=face(end,z),p=face(end,h),q=face(x,h);
+                bluff.quad(a,b,p,q,bark);
+                if(x==left) bluff.quad({x,155,z},a,q,{x,155,h},bark);
+                if(end==rightEdge) bluff.quad(b,{end,155,z},{end,155,h},p,bark);
+                if(h==high) bluff.quad(q,p,{end,155,h},{x,155,h},bark);
+            }
+        }
+    };
+    terrace(16560,16816,-204,-20);
+    terrace(15728,16048,48,244);
+    terrace(15824,16016,244,340);
+    terrace(3760,4024,-48,308);
+    terrace(3740,3952,296,420);
+    Model(bluff,false,rock);
+    // Warm bounce from the sunlit bank into the shadow of the two shelves.
+    auto* bounce=NewObject<UPointLightComponent>(Stage.Get());
+    bounce->SetupAttachment(Stage->GetRootComponent());
+    bounce->SetMobility(EComponentMobility::Movable);
+    bounce->SetRelativeLocation(HillPos(3860,308,-123));
+    bounce->SetLightColor(FLinearColor(1.f,.84f,.67f));
+    bounce->bUseInverseSquaredFalloff=false;
+    bounce->SetIntensity(25.f);
+    bounce->SetAttenuationRadius(1320);
+    bounce->SetCastShadows(false);
+    bounce->RegisterComponent();
     // A recessed lip and two banks frame the water behind each bridge.
     // These are scenery only, so the lower lane remains continuous.
     Mesh banks;
@@ -405,6 +490,11 @@ void AGaleMode::BuildHill()
     for(auto cave:c.grottoes)
     {
         Mesh inset,trim;
+        // Close the dead end behind the shield monitor. Overlap the
+        // stepped roof and the side wall even at oblique camera angles.
+        if(cave.left==16048)
+            inset.quad({15984,135,-432},{16369,135,-432},
+                       {16369,135,-64},{15984,135,-64},bark);
         // Seal the recessed pocket behind the two near-vertical banks.
         if(c.ground(cave.left-16)>c.ground(cave.left)+64 && c.ground(cave.right+16)>c.ground(cave.right)+64)
         {
@@ -419,6 +509,10 @@ void AGaleMode::BuildHill()
             for(auto d:c.decks)
                 if(d.terrain() && x>=d.left && x<d.right && std::abs(d.a-cave.z)<100)
                     ceiling=d.height(x,0,0);
+            if(x>=11952 && x<12784) ceiling=-48;
+            if(x>=12976 && x<13512) ceiling=-16;
+            if(x>=16560 && x<16816) ceiling=-144;
+            if(cave.left==16048) ceiling=-96;
             for(double z=std::floor(std::min(c.ground(x),c.ground(end))/16)*16-32;z<ceiling;z+=16)
             {
                 double hi=std::min(ceiling,z+16);
@@ -524,12 +618,38 @@ void AGaleMode::BuildHill()
         }
         Model(passage(c,t));
     }
-    Mesh box;
-    box.box({},{30,25,30},steel);
-    box.box({0,-13,0},{25,3,23},glass);
-    box.rim({0,-16,0},7,2,gold,16);
-    for(auto p:c.boxes)
+    for(size_t i=0;i<c.boxes.size();++i)
     {
+        auto p=c.boxes[i];
+        Mesh box;
+        box.box({},{30,25,30},steel);
+        box.box({0,-13,0},{25,3,23},glass);
+        switch(i<c.prizes.size()?c.prizes[i]:6)
+        {
+        case 2:
+            box.box({-6,-16,0},{3,2,14},chalk);
+            box.beam({-10,-16,3},{-6,-16,6},2,3,chalk);
+            box.box({5,-16,0},{12,2,3},gold);
+            box.box({5,-16,0},{3,2,12},gold);
+            break;
+        case 3:
+            box.oval({1,-16,-2},{9,2,5},red);
+            box.box({1,-18,-6},{18,2,2},chalk);
+            box.box({-3,-18,2},{7,2,5},chalk);
+            break;
+        case 4:
+            box.rim({0,-16,0},8,1.5,Paint{0x39cfff},20);
+            box.oval({-3,-16,4},{2,1,2},chalk);
+            break;
+        case 5:
+            for(int j=0;j<5;++j)
+            {
+                double a=j*Gale::tau/5;
+                box.beam({0,-16,0},{9*std::sin(a),-16,9*std::cos(a)},2,3,gold);
+            }
+            break;
+        default: box.rim({0,-16,0},7,2,gold,16);
+        }
         auto* prop=Model(box);
         prop->SetRelativeLocation(HillPos(p.x,p.z,c.palmBox(p.x)? -7:0));
         Props.Add(prop);
@@ -543,7 +663,7 @@ void AGaleMode::BuildHill()
     ball.rim({0,-14,0},14,2,copper);
     chain.rim({},4,1.8,steel,12,6);
     Boss.Add(Model(ball));
-    for(int j=1;j<10;++j) Boss.Add(Model(chain));
+    for(int j=0;j<5;++j) Boss.Add(Model(chain));
     Lantern=NewObject<UPointLightComponent>(Stage.Get());
     Lantern->SetupAttachment(Stage->GetRootComponent());
     Lantern->SetMobility(EComponentMobility::Movable);
@@ -619,9 +739,9 @@ void AGaleMode::PresentHill(FVector Feet,double Pitch,double Time,bool Show)
             part->SetVisibility(age<82);
             if(d.type==9)
             {
-                px=(d.left+d.right)*.5;
-                pz-=j*16;
-                if(age>=0) {px+=(j%2?1:-1)*age*2.;pz+=age*(4-j);}
+                px=d.left+8+(j/4)*16;
+                pz-=(j%4)*16;
+                if(age>=0) {px+=(j%2?1:-1)*age*2.;pz+=age*(4-j%4);}
             }
             if(d.type==8)
             {
@@ -649,15 +769,17 @@ void AGaleMode::PresentHill(FVector Feet,double Pitch,double Time,bool Show)
     }
     for(int i=0;i<Bullets.Num();++i)
     {
-        bool active=i<int(Run.shots.size());
+        bool active=i<int(Run.shots.size()) && !Run.shots[i].delay;
         Bullets[i]->SetVisibility(active);
         if(active) Bullets[i]->SetRelativeLocation(HillPos(Run.shots[i].p.x,Run.shots[i].p.z));
     }
-    auto a=Run.craft(),b=Run.wreckingBall();
     for(int i=0;i<Boss.Num();++i)
     {
-        Boss[i]->SetVisibility(Run.arenaTime>(i?90:0) && Run.health>0 && (i || !Run.hitDelay || Run.hitDelay%6<4));
-        double t=i<2?double(i):(i-1)*.1;
-        Boss[i]->SetRelativeLocation(HillPos(a.x+(b.x-a.x)*t,a.z+(b.z-a.z)*t));
+        bool ship=i==0;
+        bool show=ship ? Run.arenaTime && Run.defeat<350 && (!Run.health || Run.hitDelay%6<4)
+                       : Run.arenaTime>280 && Run.health>0;
+        Boss[i]->SetVisibility(show);
+        auto p=ship ? Run.craft() : Run.chainPoint(i==1?96:(i-2)*16);
+        Boss[i]->SetRelativeLocation(HillPos(p.x,p.z));
     }
 }

@@ -10,8 +10,9 @@ void replayCommand(int a,int frame)
     step({dir,a==4 || a==7,jump && a!=5,frame==0 && jump && grounded});
 }
 #endif
+int bankSlip=0;
 int launchTime=0, springIndex=-1, springTick=-100;
-struct Shot { Point p; double dx,dz; int life; };
+struct Shot { Point p; double dx,dz; int life; int delay=0,owner=-1; };
 std::vector<Shot> shots;
 std::vector<unsigned char> opened;
 std::vector<double> sag;
@@ -34,16 +35,75 @@ bool underground() const
         if(x>=t.left && x<=t.right && z<map.ground(x)+108) return true;
     return false;
 }
+// US BOSS1. Coordinates are relative to the capsule so the three acts
+// can share one world origin. Positive vertical speed points up in Gale.
+int defeat=0,invincible=0,shoes=0;
+bool barrier=false;
+double bossX=96;
 Point craft() const
 {
-    return {map.finish-264+148*std::sin(arenaTime*.021),map.ground(map.finish)+119+15*std::cos(arenaTime*.043)};
+    int t=arenaTime;
+    double h=416-std::min(t,184)+.25*std::clamp(t-184,0,96);
+    h-=std::floor(4*std::sin(tau*(t-1)/128.));
+    if(defeat>180)
+    {
+        double a=std::min(37,defeat-180),b=std::clamp(defeat-218,0,47);
+        h+=(-3*a*(a+1)+b*(b+1))/64.+std::max(0,defeat-274)*.25;
+    }
+    return {map.finish-352+bossX+4*std::max(0,defeat-274),h};
 }
-Point wreckingBall() const
+void flyBoss()
+{
+    ++arenaTime;
+    if(arenaTime<=280) bossX=96-std::max(0,arenaTime-184);
+    else if(arenaTime>400)
+    {
+        int t=arenaTime-400;
+        bossX=-.25*std::min(127,t);
+        if(t>=128)
+        {
+            int u=(t-128)%256;
+            bossX+=std::clamp(u-64,0,63)-std::clamp(u-192,0,63);
+        }
+    }
+}
+Point chainPoint(int length) const
 {
     auto p=craft();
-    double a=1.14*std::sin(std::max(0,arenaTime-180)*.045);
-    double length=95.*std::clamp((arenaTime-90)/90.,0.,1.);
-    return {p.x+length*std::sin(a),p.z-length*std::cos(a)};
+    int n=std::max(0,arenaTime-400)%256;
+    int u=n%128;
+    int angle=0x4080+(n<128 ? 0 : 512)+(n<128 ? 1 : -1)*(4*u*(u+1)-512*u);
+    double a=tau*(angle>>8)/256.;
+    int len=std::clamp(arenaTime-280,0,length);
+    return {p.x+std::floor(len*std::cos(a)),p.z-std::clamp(arenaTime-280,0,32)-std::floor(len*std::sin(a))};
+}
+Point wreckingBall() const { return chainPoint(96); }
+bool touches(Point target,double w,double h) const
+{
+    double radius=rolling || attack || charge>0 ? 14. : 19.;
+    auto p=center(radius);
+    return std::abs(target.x-p.x)<w+8 && std::abs(target.z-p.z)<h+radius-3;
+}
+bool hitsFoe(size_t i) const
+{
+    Point p=guard(i);
+    switch(map.foes[i].kind)
+    {
+        case Kind::Wasp:return touches(p,24,12);
+        case Kind::Fish:return touches(p,12,16);
+        case Kind::Crab:return touches(p,16,16);
+        default:return touches(p,20,patrols[i].cruising?8:16);
+    }
+}
+static int combo(int count)
+{
+    constexpr int points[]={100,200,500,1000};
+    return count>=16?10000:points[std::min(count-1,3)];
+}
+static int timeBonus(int frames)
+{
+    constexpr int table[]={5000,5000,1000,500,400,400,300,300,200,200,200,200,100,100,100,100,50,50,50,50,0};
+    return 10*table[std::min(frames/900,20)];
 }
 std::vector<int> trigger,bump;
 int age(size_t i) const { return trigger[i]<0 ? -1 : ticks-trigger[i]; }
@@ -57,11 +117,12 @@ int fallTime(size_t i,double at) const
 {
     auto d=map.decks[i];
     int t=age(i);
-    if(d.type==5) return t-38;
+    if(d.type==5) return t-30;
     if(d.type==7)
     {
         int j=std::clamp(int((at-d.left)/16),0,d.pieces()-1);
-        return t-15-3*std::min(j,d.pieces()-1-j);
+        if(d.radius>=0) j=d.pieces()-1-j;
+        return t-7-2*(15-2*j);
     }
     return d.type==9 ? t : -1;
 }
@@ -98,34 +159,46 @@ void patrol()
         // Start the patrol when its lane approaches the recorded viewport.
         // Keep it alive beyond the edge so a turn cannot reset its phase.
         if(!e.active && std::abs(x-home)<=(kind==Kind::Fish ? 336 : 264) && std::abs(z-map.foes[i].z)<=(kind==Kind::Fish?288:215))
+        {
             e.active=true;
+            if(kind==Kind::Crab || kind==Kind::Crawler)
+            {
+                // Spawn coordinates are object centres, not floor samples.
+                double foot=e.z-16, spawnFloor=map.ground(home);
+                for(size_t j=0;j<map.decks.size();++j)
+                {
+                    auto d=map.decks[j];
+                    if(home<d.left || home>d.right || fallTime(j,home)>=0) continue;
+                    double surface=deckTop(j,home);
+                    if(std::abs(surface-foot)<std::abs(spawnFloor-foot)) spawnFloor=surface;
+                }
+                if(std::abs(spawnFloor-foot)<=48) e.previous.z=e.z=spawnFloor+16;
+            }
+        }
         if(!e.active || (std::abs(x-home)>480 && std::abs(dx)>320) || std::abs(z-map.foes[i].z)>448)
         {
-            e={home,map.foes[i].z,-1,0,0,0,kind==Kind::Ambush || kind==Kind::Missile};
+            e={home,map.foes[i].z,map.foes[i].direction,0,0,0,kind==Kind::Ambush || kind==Kind::Missile};
             continue;
         }
         if(kind==Kind::Ambush || kind==Kind::Missile)
         {
             if(!e.steps)
             {
-                if(std::abs(dx)>map.foes[i].range || std::abs(z-e.z)>112) continue;
+                if(std::abs(dx)>=128) continue;
                 e.direction=dx>0 ? 1 : -1;
                 e.hidden=false;
             }
             ++e.steps;
             if(kind==Kind::Missile)
             {
-                // In the second cave the three robots appear in sequence,
-                // drop vertically and only ignite when their feet touch turf.
-                // The two rear cave robots hover for longer before dropping.
-                if(e.steps<=map.foes[i].hover) continue;
+                if(e.steps<=60) {e.direction=dx>0?1:-1;continue;}
                 if(!e.cruising)
                 {
-                    double floor=map.ground(e.x)+12;
+                    double floor=map.ground(e.x)+16;
                     for(auto d:map.decks)
                         if(d.terrain() && e.x>=d.left && e.x<=d.right)
                         {
-                            double top=d.height(e.x,0,0)+12;
+                            double top=d.height(e.x,0,0)+16;
                             if(top<=e.z+2) floor=std::max(floor,top);
                         }
                     e.dropSpeed=std::min(8.,e.dropSpeed+.21875);
@@ -136,52 +209,57 @@ void patrol()
                     e.cruising=true;
                 }
                 e.x+=2.*e.direction;
-                double surface=map.ground(e.x)+12;
+                double surface=map.ground(e.x)+16;
                 if(std::abs(e.z-surface)<14) e.z=surface;
                 if(std::abs(e.x-home)>480) e.hidden=true;
             }
             else
             {
-                if(e.steps==30) shots.push_back({{e.x+16*e.direction,e.z},3.*e.direction,0,120});
-                if(e.steps>=60) e.hidden=true;
+                if(e.steps==61) shots.push_back({{e.x+20*e.direction,e.z+8},2.*e.direction,0,120});
+                if(e.steps>=140) e.hidden=true;
             }
             continue;
         }
         if(kind==Kind::Fish)
         {
             double t=e.steps;
-            e.z=map.foes[i].z+t*(6.75-.0421875*t);
-            if(++e.steps>160) e.steps=0;
-            continue;
-        }
-        if(e.reload) --e.reload;
-        if(e.rest)
-        {
-            --e.rest;
-            if(e.rest==20 && kind==Kind::Wasp && e.reload)
-                shots.push_back({{e.x+16*e.direction,e.z-8},2.4*e.direction,-2.4,102});
-            if(e.rest==22 && kind==Kind::Crab && !e.reload)
-            {
-                e.reload=192;
-                for(double dir:{-1.,1.}) shots.push_back({{e.x+dir*19,e.z+9},dir*1.28,3.8,106});
-            }
+            e.z=map.foes[i].z+t*(7-.046875*(t-1));
+            if(++e.steps>150) {e.steps=0;e.z=map.foes[i].z;}
             continue;
         }
         if(kind==Kind::Wasp)
         {
-            if(!e.reload && dx*e.direction>36 && dx*e.direction<104 && z<e.z && e.z-z<180)
-            { e.rest=45; e.reload=152; continue; }
-            // Turn inside a normal camera span, even when the player is still.
-            e.x+=e.direction*2.;
-            if((e.x-home)*e.direction>=136)
+            // HACHI: wind-up, delayed shot and recovery once per pass.
+            if(e.rest)
             {
-                e.x=home+136*e.direction;
-                e.direction=-e.direction;
-                e.rest=10;
+                if(!--e.rest && e.reload==1)
+                {
+                    e.reload=2; e.rest=60;
+                    shots.push_back({{e.x+24*e.direction,e.z-28},2.*e.direction,-2,144,15,int(i)});
+                }
+                continue;
             }
+            if(e.steps++>=127)
+            {
+                e.direction=-e.direction;e.steps=e.reload=0;e.rest=60;
+                continue;
+            }
+            e.x+=4*e.direction;
+            if(!e.reload && std::abs(x-e.x)<96 && std::abs(z-e.z)<144)
+            {e.reload=1;e.rest=30;}
             continue;
         }
-        double pos=e.x+e.direction;
+        if(e.rest)
+        {
+            if(!--e.rest && kind==Kind::Crab && !e.reload && std::abs(x-e.x)<224)
+            {
+                for(double dir:{-1.,1.}) shots.push_back({{e.x+dir*16,e.z},dir,4,106});
+                e.rest=60;e.reload=1;
+            }
+            else if(!e.rest) e.reload=0;
+            continue;
+        }
+        double pos=e.x+e.direction*(kind==Kind::Crab?.5:1.);
         double h=map.ground(pos);
         bool wall=false;
         for(size_t k=0;k<map.decks.size();++k)
@@ -189,12 +267,12 @@ void patrol()
             auto d=map.decks[k];
             if(pos<d.left || pos>d.right || fallTime(k,pos)>=0) continue;
             double top=deckTop(k,pos);
-            if(d.solid() && top>e.z-8 && top-d.depth()<e.z+10) wall=true;
+            if(d.solid() && top>e.z-8 && d.underside(top)<e.z+10) wall=true;
             if((d.solid() || d.terrain() || d.type==1 || d.type==7) && std::abs(top+16-e.z)<16)
                 h=std::max(h,top);
         }
         // Reverse before the front wheel passes the lip.
-        double toe=pos+7*e.direction;
+        double toe=pos+(kind==Kind::Crab?16:7)*e.direction;
         bool ledge=std::abs(map.ground(toe)-h)>12;
         if(ledge)
             for(size_t j=0;j<map.decks.size();++j)
@@ -209,12 +287,12 @@ void patrol()
             auto d=map.decks[j];
             if(!d.solid() || toe<d.left || toe>d.right || fallTime(j,toe)>=0) continue;
             double top=deckTop(j,toe);
-            wall=top>e.z-8 && top-d.depth()<e.z+10;
+            wall=top>e.z-8 && d.underside(top)<e.z+10;
         }
-        if(wall || ledge || std::abs(h+16-e.z)>12 || (kind==Kind::Crab && e.steps>=64))
+        if(wall || ledge || std::abs(h+16-e.z)>12 || (kind==Kind::Crab && e.steps>=127))
         {
             e.direction=-e.direction;
-            e.rest=kind==Kind::Crab ? 55 : 8;
+            e.rest=60;
             e.steps=0;
         }
         else { e.x=pos;e.z=h+16;++e.steps; }
@@ -224,10 +302,10 @@ void patrol()
 // HillScene draws. Internal seams in contiguous slopes are not walls.
 void solidContacts(double old,double before,bool walk)
 {
-    double head=rolling || attack ? 31. : 42.;
+    double head=rolling || attack ? 28. : 38.;
     auto slab=[&](double left,double right,double top,double bottom,double dy,double dx)
     {
-        constexpr double half=8;
+        double half=rolling || attack ? 7. : 9.;
         if(x+half<=left || x-half>=right) return;
         if(before+head<=bottom-dy+.01 && z+head>bottom && vz>=0)
         {
@@ -242,22 +320,25 @@ void solidContacts(double old,double before,bool walk)
     for(size_t i=0;i<map.decks.size();++i)
     {
         auto d=map.decks[i];
+        if(d.type==0 && walk && support>=0 && map.decks[support].bank() &&
+           map.decks[support].right==d.left && x>=old) continue;
         if(!d.solid() || x<d.left-10 || x>d.right+10 || fallTime(i,x)>=0) continue;
         double h=deckTop(i,x);
         if(d.type==9 && rolling && std::abs(vx)>=4.5 && z<h && z+head>h-d.depth() &&
-           ((old+8<=d.left && x+8>=d.left) || (old-8>=d.right && x-8<=d.right)))
+           ((old+7<=d.left && x+7>=d.left) || (old-7>=d.right && x-7<=d.right)))
         {
             trigger[i]=ticks;
             events.push_back({Cue::Crash,{x,z+16}});
             continue;
         }
-        slab(d.left,d.right,h,h-d.depth(),d.type==12 ? h-d.height(x,ticks-1,0) : 0,0);
+        if(d.bank() && old>=d.left && old<=d.right && before>=d.height(old,0,0)-1) continue;
+        slab(d.left,d.right,h,d.underside(h),d.type==12 ? h-d.height(x,ticks-1,0) : 0,0);
     }
     for(auto bumper:map.bumpers)
         if(old<=bumper.x-8 && x>bumper.x-8 && z<bumper.z+29 && z+head>bumper.z)
         {
             x=bumper.x-8;
-            vx=-7;
+            vx=-16;
             events.push_back({Cue::Boost,{x,z+12}});
         }
     for(auto t:map.tunnels)
@@ -291,7 +372,12 @@ void solidContacts(double old,double before,bool walk)
         if(!rise && (rolling || (attack && before>=b.z+15 && vz<=0)) && z<=b.z+15 && z+head>b.z-15)
         {
             opened[i]=1;
-            rings+=10;
+            int prize=i<map.prizes.size()?map.prizes[i]:6;
+            if(prize==2) ++lives;
+            if(prize==3) shoes=1200;
+            if(prize==4) barrier=true;
+            if(prize==5) invincible=1200;
+            if(prize==6) rings+=10;
             if(!grounded) { z=b.z+15;vz=4; }
             events.push_back({Cue::Ring,b});
             continue;
@@ -354,6 +440,11 @@ void hillStep(Input in)
             }
         }
     }
+    if(bankSlip>0)
+    {
+        --bankSlip;
+        in.direction=0;
+    }
     if(grounded && support<0 && map.climbing(x) && vx>=0 && std::abs(z-map.ground(x))<3)
     {
         if(vx<11) events.push_back({Cue::Boost,center()});
@@ -361,6 +452,7 @@ void hillStep(Input in)
     }
     double old=x,before=z;
     bool walk=grounded;
+    double limit=shoes?12.:6.;
     if(grounded)
     {
         chain=0;
@@ -382,13 +474,13 @@ void hillStep(Input in)
             // The inter-act ramps join different vertical map origins.
             if(map.climbing(x)) slope=0;
             skid=(!rolling && vx*in.direction<-4);
-            vx-=slope*(rolling ? (vx*slope<0 ? .31 : .08) : .125);
+            vx-=slope*(rolling ? (vx*slope<0 ? .3125 : .078125) : .125);
             if(rolling || !in.direction)
             {
                 double friction=rolling ? .0234375+(vx*in.direction<0?.125:0.) : .046875;
                 vx-=std::clamp(vx,-friction,friction);
             }
-            else if(vx*in.direction<6) vx+=in.direction*(vx*in.direction<0?.5:.046875);
+            else if(vx*in.direction<limit) vx=in.direction*std::min(limit,vx*in.direction+(vx*in.direction<0?.5:shoes?.09375:.046875));
         }
     }
     if(!grounded)
@@ -398,15 +490,59 @@ void hillStep(Input in)
         else
         {
             launchTime=0;
-            if(vx*in.direction<6) vx+=in.direction*.09375;
+            if(in.direction && vx*in.direction<limit) vx=in.direction*std::min(limit,vx*in.direction+(shoes?.1875:.09375));
         }
-        if(!launchTime && !in.jump && attack && vz>4) vz=4;
-        if(!launchTime && vz>0 && vz<4 && std::abs(vx)>=.125) vx*=.96875;
+        if(!launchTime && !in.jump && attack && !rolling && vz>4) vz=4;
+        if(!launchTime && vz>0 && vz<4 && std::abs(vx)>=.125) vx-=std::floor(vx*8)/256.;
         z+=vz;
         vz=std::max(-16.,vz-.21875);
     }
     vx=std::clamp(vx,-17.,17.);
-    x=std::clamp(x+vx*std::cos(tilt),arenaTime && health ? map.finish-538 : -72.,map.finish);
+    x=std::clamp(x+vx*std::cos(tilt),arenaTime && (health || defeat<180) ? map.finish-500 : -72.,arenaTime && (health || defeat<180) ? map.finish-204 : map.finish);
+    if(walk && support>=0 && map.decks[support].descent())
+    {
+        const auto& d=map.decks[support];
+        // Limit travel along the face to one step of ground speed. Using
+        // horizontal speed alone would skip most of the vertical section.
+        double lo=0,hi=std::abs(vx),dir=vx<0?-1.:1.;
+        for(int j=0;j<20;++j)
+        {
+            double mid=(lo+hi)*.5;
+            double dz=d.height(old+dir*mid,0,0)-before;
+            if(mid*mid+dz*dz>vx*vx) hi=mid; else lo=mid;
+        }
+        x=old+dir*hi;
+    }
+    else if(walk && support>=0 && map.decks[support].bank())
+    {
+        const auto& bank=map.decks[support];
+        // PLAYER fallchk: lose grip below $280 on a steep face.
+        if(!bankSlip && tilt>=tau/8 && vx>0 && vx<2.5)
+        {
+            detach(0);
+            support=-1;
+            rolling=attack;
+            bankSlip=30;
+            return;
+        }
+        // USA PLAYER balllmove and FCOL: on losing contact, retain the
+        // incoming tangent velocity before the level shelf can take over.
+        if(old<bank.right && x>=bank.right && vx>0)
+        {
+            double remaining=(x-bank.right)/(x-old);
+            x=bank.right;
+            z=bank.b;
+            tilt=std::atan(bank.b-bank.height(bank.right-1,0,0));
+            detach(0);
+            support=-1;
+            // A rolling exit is not a button jump (PLAYER jumpchk2).
+            rolling=attack;
+            vz=std::min(vz,15.75);
+            x+=remaining*vx;
+            z+=remaining*vz;
+            return;
+        }
+    }
     rotation+=(attack && std::abs(vx)<4 ? facing*14 : vx*3.4);
     for(size_t i=0;i<map.tunnels.size();++i)
     {
@@ -432,6 +568,7 @@ void hillStep(Input in)
         double h=deckTop(i,x);
         double previous=d.height(old-d.shift(ticks-1),ticks-1,sag[i]);
         if(d.type==5) previous-=std::clamp(age(i)-1,0,8);
+        if(d.type==0 && d.radius>0 && (at<d.left || at>d.right)) continue;
         bool seam=d.terrain() && support>=0 && map.decks[support].terrain() && std::abs(previous-before)<10;
         bool carry=walk && (support==int(i) || (std::abs(h-before)<12 && (d.solid() || before>=previous-.1 || seam)));
         // A rising lift may overtake the player during the last upward
@@ -474,6 +611,7 @@ void hillStep(Input in)
             if((d.type==5 || d.type==7) && age(next)<0) trigger[next]=ticks;
             if(d.type==1) tilt=std::atan((deckTop(next,x+4)-deckTop(next,x-4))/8.);
             if(d.terrain()) tilt=std::atan2(d.b-d.a,d.right-d.left);
+            if(d.bank()) tilt=std::atan((d.height(x+1,0,0)-d.height(x-1,0,0))*.5);
         }
         for(auto lip:map.launches)
             if(walk && old<lip.x && x>=lip.x && vx>=4 && std::abs(z-lip.z)<2)
@@ -511,7 +649,7 @@ void hillStep(Input in)
             grounded=rolling=attack=false;
             support=-1;
             springIndex=int(i); springTick=ticks;
-            vz=map.pads[i]==13792 ? 14.5 : map.pads[i]==3548 ? 9.5 : 13.5;
+            vz=i<map.springPower.size()?map.springPower[i]:10.;
             cooldown=18;
             tilt=0;
             events.push_back({Cue::Jump,center()});
@@ -546,8 +684,14 @@ void encounters(Point p)
     }
     for(auto& q:shots)
     {
+        if(q.delay)
+        {
+            if(q.owner>=0 && dead[q.owner]) q.life=0;
+            --q.delay;
+            continue;
+        }
         q.p.x+=q.dx; q.p.z+=q.dz;
-        if(std::abs(q.dx)<2) q.dz-=.12;
+        if(std::abs(q.dx)<2) q.dz-=.21875;
         --q.life;
         if(q.p.z<=map.ground(q.p.x)) {q.life=0;continue;}
         for(size_t i=0;i<map.decks.size();++i)
@@ -555,29 +699,33 @@ void encounters(Point p)
             auto d=map.decks[i];
             if(q.p.x<d.left || q.p.x>d.right || (!d.terrain() && !d.solid()) || fallTime(i,q.p.x)>=0) continue;
             double top=deckTop(i,q.p.x);
-            if(q.p.z<=top && q.p.z>=top-d.depth()) {q.life=0;break;}
+            if(q.p.z<=top && q.p.z>=d.underside(top)) {q.life=0;break;}
         }
         if(!q.life) continue;
-        if(chuteIndex<0 && !shield && std::hypot(q.p.x-p.x,q.p.z-p.z)<17) {damage();return;}
+        if(chuteIndex<0 && !shield && touches(q.p,6,6)) {damage();return;}
     }
     std::erase_if(shots,[](const Shot& q){return q.life<=0;});
-    if(chuteIndex>=0 || !health || x<map.finish-538) return;
-    ++arenaTime;
-    if(hitDelay) --hitDelay;
-    auto b=craft(),w=wreckingBall();
-    if(std::hypot(b.x-p.x,b.z-p.z)<49)
+    if(chuteIndex>=0 || (!arenaTime && x<map.finish-352)) return;
+    if(!health)
     {
-        if((attack || rolling) && !hitDelay)
-        {
-            --health;
-            hitDelay=45;
-            score+=health?100:1000;
-            events.push_back({Cue::Crash,b});
-            vx=p.x<b.x ? -3. : 3.;
-            vz=4;
-            grounded=false;
-        }
-        else if(!shield && !hitDelay) damage();
+        ++defeat;
+        if(defeat<=180 && defeat%8==0) events.push_back({Cue::Crash,craft()});
+        return;
     }
-    else if(arenaTime>90 && !shield && std::hypot(w.x-p.x,w.z-p.z)<32) damage();
+    flyBoss();
+    if(hitDelay) --hitDelay;
+    auto b=craft();
+    if(!hitDelay && touches(b,24,24))
+    {
+        if(attack || rolling || invincible)
+        {
+            hitDelay=32;
+            vx*=-.5; vz*=-.5;
+            grounded=false;
+            if(!--health) {score+=1000;defeat=1;}
+            events.push_back({Cue::Crash,b});
+        }
+        else if(!shield) damage();
+    }
+    else if(arenaTime>280 && !shield && touches(wreckingBall(),20,20)) damage();
 }
