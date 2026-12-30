@@ -4,6 +4,7 @@ int passageIndex=-1;
 double travelled=0;
 double treeDepth() const
 {
+    if(corkIndex>=0)return map.corks[corkIndex].depthAt(x);
     if(passageIndex<0 || !map.passages[passageIndex].spiral) return 0;
     return 37*std::cos(travelled*tau/512.)-37;
 }

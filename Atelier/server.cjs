@@ -3,7 +3,7 @@ const dir=path.join(__dirname,'../Saved/Courses');
 fs.mkdirSync(dir,{recursive:true});
 const host='127.0.0.1:48261';
 const types={'':'text/html','style.css':'text/css','app.js':'text/javascript','compile.js':'text/javascript','sprites.json':'application/json','island.json':'application/json'};
-for(let i=0;i<3;i++)types['scene'+i+'.png']='image/png';
+for(let i=0;i<4;i++)types['scene'+i+'.png']='image/png';
 const write=(name,body)=>{
  const file=path.join(dir,name);
  fs.writeFileSync(file+'.tmp',body);fs.renameSync(file+'.tmp',file);

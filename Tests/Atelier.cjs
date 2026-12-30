@@ -41,3 +41,36 @@ build('Devices',{environment:1,freeEnd:true,items:[
  {t:'pool',x:100,y:-232,w:752,h:-152},{t:'logs',x:400,y:272,w:80,h:-624,a:10},
  {t:'ceilingSpike',x:1000,y:-276},{t:'boss',x:1400,y:-376,a:2,b:1}
 ]});
+const block=(t,x,y,w,height,bend=0)=>({t,x,y,closed:true,nodes:[[0,0,bend],[w,0],[w,-height],[0,-height]]});
+build('Blocks',{blocks:true,deathY:-256,freeEnd:true,items:[
+ {...block('wall',-64,0,256,64),startBlock:true},
+ block('platform',8,64,96,16),block('solid',160,96,32,32),
+ block('wall',192,0,240,64,40),block('wall',600,-112,128,64),
+ {t:'kill',x:496,y:-32,w:48,depth:96},
+ {t:'wall',x:800,y:0,closed:true,nodes:[[0,0],[192,0],[192,-20],[32,-20],[32,-100],[192,-100],[192,-144],[0,-144]]}
+]});
+build('Pinned',{freeEnd:true,items:[
+ {t:'ground',x:0,y:-256},{t:'ground',x:1600,y:-256},
+ {t:'wall',x:200,y:-48,closed:true,nodes:[[2,0],[57,0],[58,-146],[4,-146]]},
+ {t:'wall',x:400,y:64,closed:true,nodes:[[0,0],[48,0],[56,-256],[0,-256]]},
+ {t:'wall',x:600,y:64,closed:true,nodes:[[0,0],[144,0,-24],[224,80],[224,136],[320,136],[320,-80],[0,-80]]},
+ {t:'spike',x:1100,y:-256,w:72,h:64},{t:'ceilingSpike',x:1100,y:0,w:60,h:80},
+ {t:'bot',x:1300,y:-100,a:2,h:100,w:96,b:0,c:1,d:-1}
+]});
+build('Spiral',{finish:1500,camera:2,items:[
+ {t:'ground',x:0,y:-160},{t:'ground',x:232,y:-248,bend:-24},
+ {t:'ground',x:304,y:-197},{t:'ground',x:1500,y:-197},
+ {t:'cork',x:600,y:-197,w:352,h:144}
+]});
+build('Routes',{finish:1700,items:[
+ {t:'ground',x:0,y:0},{t:'ground',x:700,y:0},
+ {t:'ground',x:900,y:-279,bend:-30},{t:'ground',x:966,y:-168},
+ {t:'ground',x:966,y:-24},{t:'ground',x:1700,y:-24},
+ {t:'loop',x:400,y:0,w:80,routes:[
+  {ix:-100,iy:0,ox:100,oy:0,dir:1},{ix:100,iy:0,ox:-100,oy:0,dir:-1}]}
+]});
+build('Edges',{finish:1500,items:[
+ {t:'ground',x:0,y:-256},{t:'ground',x:1500,y:-256},
+ {t:'wall',x:200,y:0,closed:true,nodes:[[0,0],[232.65,-2.45,-18],[316.59,47.73],[401.91,47.74],[403.58,-177.7],[0,-178]]},
+ {t:'spring',x:900,y:-250,a:19,angle:90},{t:'spring',x:1100,y:-250,a:19,angle:-90}
+]});

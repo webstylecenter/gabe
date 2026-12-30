@@ -42,6 +42,30 @@ void AGaleMode::ConfigureWeather()
     Squall=nullptr;
     Clouds=nullptr;
     Bolt=nullptr;
+    MeadowSky=nullptr;
+    MeadowBackdrop=nullptr;
+    if(Run.map.meadow()){
+        if(auto* material=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/CoastArt/M_SpringMeadow.M_SpringMeadow"))){
+            MeadowSky=UMaterialInstanceDynamic::Create(material,this);
+            Mesh vista;
+            vista.mapped=true;
+            vista.quad({-4000,0,-2000},{4000,0,-2000},{4000,0,2000},{-4000,0,2000},chalk);
+            // The camera is pitched down eight degrees. Hold the horizon
+            // slightly above center, independent of lane height and FOV.
+            for(auto& vertex:vista.vertices){
+                vertex.u=vertex.p.x*.25;
+                vertex.v=vertex.p.z*.25+76;
+            }
+            MeadowBackdrop=Model(vista,false,MeadowSky);
+            MeadowBackdrop->SetCastShadow(false);
+            MeadowBackdrop->SetVisibleInRayTracing(false);
+            Mist->SetFogDensity(.008f);
+            Mist->SetSecondFogDensity(0);
+            Mist->SetStartDistance(8000);
+            Sun->SetLightColor(FLinearColor(1,.955f,.84f));
+            Fill->SetIntensity(1.16f);
+        }
+    }
     if(Climate==0) return;
     if(auto* Material=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/CoastArt/M_Squall.M_Squall")))
     {
@@ -85,6 +109,12 @@ void AGaleMode::UpdateWeather(double Time,const FVector& View)
     for(auto* Material : {Tide.Get(),PalmBark.Get(),PalmLeaves.Get()})
         if(Material) Material->SetScalarParameterValue(TEXT("Clock"),float(Time));
     if(Tide) Tide->SetScalarParameterValue(TEXT("Seconds"),float(Time)); // Legacy M_Tide
+    if(MeadowSky && MeadowBackdrop){
+        MeadowBackdrop->SetRelativeLocation(View-FVector(0,7360,0));
+        MeadowSky->SetScalarParameterValue(TEXT("Clock"),float(Time));
+        MeadowSky->SetScalarParameterValue(TEXT("MoveX"),float(View.X/4.));
+        MeadowSky->SetScalarParameterValue(TEXT("MoveZ"),float(View.Z/4.-76.));
+    }
     if(Run.map.forest())
     {
         float Burn=Run.map.environment ? (Run.map.environment==2?1.f:0.f) : float(std::clamp(Run.raidEnd<0?0.:Run.raidEnd==0?1.:(Run.ticks-Run.raidEnd)/60.,0.,1.));

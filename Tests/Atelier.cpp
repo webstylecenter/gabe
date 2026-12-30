@@ -82,7 +82,9 @@ int main(){
     assert(r.z==-192);
     for(int j=0;j<200;++j)r.step({-1});
     assert(r.x>=120 && r.x<140 && r.z==-192);
-    r.restart();r.x=40;r.step({});assert(r.vx>11 && r.vz==0);
+    r.restart();r.x=40;r.z=26;r.step({});assert(r.grounded && r.z==26 && !r.vx);
+    r.restart();r.x=68;r.vx=-6;r.step({-1});assert(r.vx>11 && r.vz==0);
+    r.restart();r.x=26;r.vx=6;r.step({1});assert(r.x<=29 && !r.vx);
     r.restart();r.x=320;r.step({});assert(r.vx<-8 && r.vz>8);
     r.restart();r.x=1196;r.vx=6;r.step({1});assert(r.x<1200 && r.z==0);
     r.restart();r.x=1900;r.z=96;r.step({});assert(!r.won && !r.poleReady());
@@ -107,6 +109,7 @@ int main(){
     assert(atelier(deviceData.str(),copy));
     assert(copy.forest() && !copy.jungle && !copy.scorched(9999));
     copy.environment=2;assert(copy.scorched(0) && !copy.jungle);
+    copy.environment=3;assert(copy.meadow() && !copy.forest() && !copy.scorched(9999));
     copy.environment=1;
     r.start(copy);r.x=120;r.z=-320;assert(r.submerged());
     r.z=-425;assert(!r.submerged());r.z=-200;assert(!r.submerged());
@@ -125,6 +128,124 @@ int main(){
     r.restart();r.x=1400;for(int j=0;j<44;++j)r.updateGuardian();
     assert(r.shots.size()==3);
     std::cout<<"Gale Studio: pools, falling logs, ceiling spikes and Fire Breather OK\n";
+    std::ifstream blocks("Intermediate/Checks/Blocks.track");
+    std::ostringstream blockData;blockData<<blocks.rdbuf();
+    assert(atelier(blockData.str(),copy) && copy.blocks && copy.spawn.x==0);
+    for(int dir:{-1,0,1}){
+        r.start(copy);r.x=dir==0?48:dir>0?-26:138;r.vx=dir*2.5;
+        r.step({});
+        for(int tick=0;tick<75;++tick){
+            r.step({tick<12?dir:0,false,true,tick==0});
+            if(tick==16)r.vx=0;
+        }
+        assert(r.grounded && r.z==64);
+    }
+    r.restart();r.x=175;r.step({});r.step({0,false,true,true});
+    for(int i=0;i<35;++i){r.step({0,false,true,false});assert(r.z<=36.1);}
+    r.restart();r.x=187;r.step({});r.vx=6;
+    double peak=0;
+    for(int i=0;i<90 && r.x<420;++i){r.step({1});peak=std::max(peak,r.z);}
+    assert(peak>39 && r.x>=420);
+    r.restart();r.x=464;r.z=-255;r.vz=-4;r.rings=50;r.invincible=100;r.barrier=true;r.step({});
+    assert(r.lives==2 && !r.rings && r.x==0 && r.z==0);
+    r.restart();r.x=500;r.z=-30;r.vz=-4;r.shield=120;r.step({});assert(r.lives==2);
+    r.restart();r.x=920;r.z=-60;
+    for(int j=0;j<90;++j)r.step({-1});
+    assert(r.z==-100 && r.x>=839 && r.x<845);
+    std::ifstream pins("Intermediate/Checks/Pinned.track");
+    std::ostringstream pinData;pinData<<pins.rdbuf();
+    assert(atelier(pinData.str(),copy));
+    assert(copy.spikes.at(0).width==72 && copy.spikes[0].z==-224 && copy.spikes[0].height==64);
+    assert(copy.ceilingSpikes.at(0).height==80 && copy.ceilingSpikes[0].width==60);
+    r.start(copy);r.x=1300;r.z=-200;
+    for(int tick=0;tick<=75;++tick)r.patrol();
+    assert(r.patrols[0].x==1300 && std::abs(r.patrols[0].z)<.001);
+    for(double speed:{0.,6.,14.}){
+        r.restart();r.x=744;r.z=64;r.grounded=true;r.vx=speed;
+        for(int tick=0;tick<220 && r.x<825;++tick){
+            double feet=r.z;r.step({1});assert(std::abs(r.z-feet)<18);
+        }
+        assert(r.x>=825);
+        if(speed>7)assert(!r.grounded && r.z>200 && r.vz>6);
+        else assert(r.grounded && r.z==200);
+    }
+    for(double wall:{202.,258.,456.}){
+        int dir=wall==202?1:-1;
+        r.restart();r.x=wall-dir*20;r.z=-172;r.grounded=false;r.vx=dir*6;r.vz=5;r.attack=true;
+        for(int tick=0;tick<18;++tick){
+            r.step({dir,false,true,false});
+            double edgeX=wall==202?202+(-48-r.z-28)*2/146:
+                wall==258?257+(-48-r.z)/146:448+(64-r.z)/32;
+            assert((r.x-edgeX)*dir<=-6.5 && r.z<-48);
+        }
+    }
+    for(double at:{230.,430.}){
+        r.restart();r.x=at;r.z=-256;r.grounded=true;
+        for(int tick=0;tick<30;++tick){
+            r.step({0,false,true,tick==0});assert(r.z<=-220);
+        }
+    }
+    std::ifstream spiral("Intermediate/Checks/Spiral.track");
+    std::ostringstream twist;twist<<spiral.rdbuf();
+    assert(atelier(twist.str(),copy) && copy.cameraMode==2);
+    for(int at=232;at<304;++at)assert(copy.ground(at+1)>=copy.ground(at));
+    for(double speed:{1.,6.,14.}){
+        r.start(copy);r.x=232;r.z=-248;r.vx=speed;r.grounded=true;
+        double launch=0;
+        for(int i=0;i<180 && r.x<310;++i){r.step({1});launch=std::max(launch,r.vz);}
+        assert(r.x>=310 && (speed<3 || launch>4));
+    }
+    for(int dir:{-1,1}){
+        r.start(copy);r.x=dir>0?570:982;r.z=-197;r.vx=dir*6;r.grounded=true;
+        double peak=-197,depth=0;
+        for(int i=0;i<75;++i){
+            r.step({dir});peak=std::max(peak,r.z);depth=std::max(depth,std::abs(r.treeDepth()));
+        }
+        assert(peak>-54 && depth>71 && r.corkIndex<0 && r.grounded && r.z==-197);
+    }
+    std::ifstream routes("Intermediate/Checks/Routes.track");
+    std::ostringstream data5;data5<<routes.rdbuf();
+    assert(atelier(data5.str(),copy) && copy.decks.empty() && copy.loops.at(0).count==2);
+    // A single configured path must also accept the exit as an entrance.
+    copy.loops[0].count=1;
+    for(int dir:{-1,1}){
+        r.start(copy);r.x=400-dir*130;r.vx=dir*6;
+        for(int i=0;i<140 && !r.completed;++i)r.step({dir});
+        assert(r.completed && r.loop<0 && std::abs(r.x-400-dir*100)<.01 && std::abs(r.z)<.01);
+    }
+    for(double speed:{5.,12.}){
+        r.start(copy);r.x=900;r.z=-279;r.vx=speed;r.rolling=speed>7;
+        bool launched=false;double peak=-279;
+        for(int i=0;i<160;++i){
+            r.step({launched?0:1});peak=std::max(peak,r.z);
+            if(r.vz>6){launched=true;assert(std::abs(r.vx)<.01);}
+        }
+        assert(speed<7 ? !launched && peak<-168 : launched && peak>0 && r.z<-160);
+    }
+    std::ifstream edges("Intermediate/Checks/Edges.track");
+    std::ostringstream edgeData;edgeData<<edges.rdbuf();
+    assert(atelier(edgeData.str(),copy));
+    for(double speed:{2.,6.,12.}){
+        r.start(copy);r.x=587;r.z=47.74;r.vx=speed;r.rolling=speed>7;
+        for(int tick=0;tick<15 && r.grounded;++tick)r.step({1});
+        assert(!r.grounded && r.x>=601.91 && r.z>47 && r.vx>1 && std::abs(r.vz)<.1);
+        for(int tick=0;tick<8;++tick)r.step({});
+        assert(r.vz<0 && r.z<47);
+    }
+    r.start(copy);r.x=400;r.z=0;r.vx=12;r.rolling=true;
+    for(int tick=0;tick<25 && r.grounded;++tick)r.step({1});
+    assert(!r.grounded && r.vz>8 && r.vx>2 && r.x>516 && r.z>=47.73);
+    for(int dir:{-1,1}){
+        double pad=dir>0?900:1100;
+        r.start(copy);r.x=pad+dir*27;r.z=-256;r.vx=-dir*6;r.step({-dir});
+        assert(r.vx==dir*19 && r.springIndex>=0);
+        r.start(copy);r.x=pad-dir*5;r.z=-224;r.vx=dir*6;
+        for(int tick=0;tick<6;++tick){r.step({dir});assert(r.springIndex<0 && dir*r.vx>0);}
+    }
+    std::cout<<"Gale Studio: cliff takeoff, bank launch and side spring contact OK\n";
+    std::cout<<"Gale Studio: loop leads and quarter pipe momentum OK\n";
+    std::cout<<"Gale Studio: tapered sides, ceilings, steep arcs, spike sizes and fish height OK\n";
+    std::cout<<"Gale Studio: blocks, arc, alcove, one-way landings and death zones OK\n";
     std::cout<<"Gale Studio: contour entry, vertical walls, branches, lift width, directional springs and boss reward OK\n";
     std::cout<<"Gale Studio: curves, scenery, upper lane, cave traversal and headroom OK\n";
     std::cout<<"Gale Studio: island round trip, patrols, wall, ramp, loop, tunnel, lift and goal OK\n";

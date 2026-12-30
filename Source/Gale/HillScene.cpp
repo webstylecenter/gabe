@@ -265,8 +265,43 @@ void AGaleMode::BuildHill()
         }
         Model(arch);
     }
+    for(auto danger:c.hazards){
+        double width=danger.right-danger.left,height=danger.top-danger.bottom;
+        Vec middle{danger.left+width*.5,0,danger.bottom+height*.5};
+        Static.box(middle,{width,58,height},Paint{0x691927});
+        Static.box(middle+up*(height*.5-1),{width,60,2},red);
+        for(double offset=8;offset<width;offset+=16)
+            Static.beam({danger.left+offset-6,-30,danger.bottom+height*.25},
+                        {danger.left+offset,-30,danger.bottom+height*.75},2,4,Paint{0xff7931});
+    }
     for(auto d:c.decks)
     {
+        if(d.block()){
+            // Keep the runner visible while jumping through a one-way surface.
+            double faceY=d.type==31 ? 4. : -38.;
+            Vec p{d.left,faceY,d.a},q{d.right,faceY,d.b},back{0,38.-faceY,0};
+            Vec l=p-up*d.radius,r=q-up*d.cycleTicks;
+            Vec a=p-up*std::min(d.radius,5.),b=q-up*std::min(d.cycleTicks,5.);
+            Paint cap=d.type==31?Paint{0x5ecbcc}:d.type==32?jade:leaf;
+            Static.quad(p,q,q+back,p+back,cap);
+            Static.quad(p+back,q+back,r+back,l+back,bark);
+            Static.quad(l+back,r+back,r,l,bark);
+            Static.quad(l,p,p+back,l+back,bark);
+            Static.quad(r+back,q+back,q,r,bark);
+            auto face=[&](Mesh& mesh,Vec tl,Vec tr,Vec bl,Vec br,Paint tint){
+                if(tl.z>bl.z)mesh.quad(bl,br,tr,tl,tint);
+                else if(tr.z>br.z)mesh.quad(tr,tl,bl,br,tint);
+            };
+            face(Static,p,q,a,b,cap);
+            if(d.type==30)face(bedrock,a,b,l,r,bark);
+            else face(Static,a,b,l,r,d.type==31?Paint{0x275666}:Paint{0x27563a});
+            if(d.type==32){
+                for(double xx=d.left+6;xx<d.right;xx+=13)
+                    for(double zz=d.baseAt(xx)+8;zz<d.height(xx,0,0)-5;zz+=17)
+                        Static.beam({xx,-39,zz-6},{xx+5,-40,zz+5},3,5,jade);
+            }
+            continue;
+        }
         if(d.terrain())
         {
             Vec a{d.left,0,d.a},b{d.right,0,d.b};
@@ -321,7 +356,7 @@ void AGaleMode::BuildHill()
                 Static.quad(q-side,q+side,r+side,r-side,paint);
             };
             bool cap=false;
-            for(auto l:c.loops) if(d.left==l.x-128 && d.right==l.x+128 && d.a==l.elevation+2*l.radius) cap=true;
+            if(!c.workshop || c.jungle)for(auto l:c.loops) if(d.left==l.x-128 && d.right==l.x+128 && d.a==l.elevation+2*l.radius) cap=true;
             if(cap) continue;
             layer(0,6,leaf);
             layer(6,10,Paint{0x426922});
@@ -501,7 +536,7 @@ void AGaleMode::BuildHill()
         Static.oval(centre+front*2,{8,3,8},Paint{0x5c3614});
     }
     // A flat stone cap over the running arc, with room for the lower lane.
-    for(auto l:c.loops)
+    if(!c.workshop || c.jungle)for(auto l:c.loops)
     {
         double top=l.elevation+2*l.radius;
         Static.box({l.x,0,top-5},{256,76,10},Paint{0x914921});
@@ -515,12 +550,32 @@ void AGaleMode::BuildHill()
                 if(h>10) Static.box({l.x+sign*offset,4,top-(10+h)*.5},{4,62,h-10},bark);
             }
     }
-    for(auto s:c.ceilingSpikes)
-    {
-        Static.box({s.x,0,s.z-1},{46,60,4},carbon);
-        for(int i=-1;i<=1;++i)for(int j=-1;j<=1;++j)
-            Static.tube({s.x+15*i,18.*j,s.z-2},{s.x+15*i,18.*j,s.z-32},7,.2,ivory);
+    for(const auto& rail:c.corks){
+        // Two rails and a continuous banked deck around the horizontal axis.
+        auto point=[&](int i,double offset,double inset){
+            double x=rail.x+rail.width*i/96.,angle=rail.phaseAt(x);
+            double sn=std::sin(angle),cs=std::cos(angle);
+            return Vec{x,rail.depthAt(x)+offset*cs-inset*sn,rail.topAt(x)+offset*sn+inset*cs};
+        };
+        for(int i=0;i<96;++i){
+            auto a=point(i,-28,0),b=point(i+1,-28,0),d=point(i,28,0),e=point(i+1,28,0);
+            Static.quad(a,b,e,d,i%8<4?Paint{0x235566}:Paint{0x173b4c});
+            Static.quad(d,e,b,a,carbon);
+            for(double offset:{-28.,28.})
+                Static.tube(point(i,offset,0),point(i+1,offset,0),3,3,i%8<4?Paint{0xffb933}:Paint{0xff7426},8);
+            if(i%4==0)Static.tube(a,d,1,1,ivory,6);
+        }
     }
+    auto spikeBed=[&](const auto& bed,double base,double sign){
+        int count=std::max(1,int(std::round(bed.width/15)));
+        double pitch=bed.width/count;
+        Static.box({bed.x,0,base+sign},{bed.width,60,4},carbon);
+        for(int i=0;i<count;++i)for(int j=-1;j<=1;++j){
+            double at=bed.x+(i+.5)*pitch-bed.width*.5;
+            Static.tube({at,18.*j,base+2*sign},{at,18.*j,base+bed.height*sign},std::min(8.,pitch*.46),.2,ivory);
+        }
+    };
+    for(auto s:c.ceilingSpikes)spikeBed(s,s.z,-1);
     if(!c.pools.empty())
     {
         auto* poolMaterial=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/CoastArt/M_IslandPool.M_IslandPool"));
@@ -544,13 +599,7 @@ void AGaleMode::BuildHill()
             Static.box({(zone.left+zone.right)*.5,-54,zone.surface},{zone.right-zone.left,2,1.5},foam);
         }
     }
-    for(auto s:c.spikes)
-    {
-        double base=s.z-16;
-        Static.box({s.x,0,base+1},{46,60,4},carbon);
-        for(int i=-1;i<=1;++i) for(int j=-1;j<=1;++j)
-            Static.tube({s.x+15*i,18.*j,base+2},{s.x+15*i,18.*j,base+32},7,.2,ivory);
-    }
+    for(auto s:c.spikes)spikeBed(s,s.z-s.height/2,1);
     Model(Static);
     auto* rock=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/CoastArt/M_cliff_side.M_cliff_side"));
     if(!bedrock.indices.empty()) Model(bedrock,false,rock);

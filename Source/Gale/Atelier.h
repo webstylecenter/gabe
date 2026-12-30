@@ -33,8 +33,41 @@ inline bool atelier(const std::string& data,Course& result)
         for(auto n:{x,y,w,h,a,b,c,d}) if(!std::isfinite(n) || std::abs(n)>60000) return false;
         if(std::abs(y)>2400 || std::abs(h)>3200) return false;
         Point p{x,y};
-        if(tag=="environment"){
-            if(x!=1 && x!=2)return false;
+        if(tag=="blocks"){
+            if(island || m.blocks)return false;
+            m.blocks=true;
+            // Keep the landscape sampler below the reachable play area.
+            m.profile={{0,-8192},{finish,-8192}};
+        }
+        else if(tag=="death")m.deathY=y;
+        else if(tag=="kill"){
+            if(w<=0 || h<=0)return false;
+            m.hazards.push_back({x,x+w,y-h,y});
+        }
+        else if(tag=="block"){
+            if(w<=0 || a<0 || b<0 || c<30 || c>32 || m.decks.size()>=12000)return false;
+            m.decks.push_back({x,x+w,y,y+h,int(c),a,b});
+        }
+        else if(tag=="lead"){
+            if(m.loops.empty() || m.loops.back().count>=2 || (c!=1 && c!=-1) ||
+               a<0 || b<0 || a>4096 || b>4096 || std::abs(w)>tau || std::abs(h)>tau)return false;
+            auto& ring=m.loops.back();
+            ring.routes[ring.count++]={w,h,a,b,int(c)};
+        }
+        else if(tag=="camera"){
+            if(x<0 || x>3 || int(x)!=x)return false;
+            m.cameraMode=int(x);
+        }
+        else if(tag=="fillet"){
+            if(w<=0 || a<0 || b<0 || a>1.58 || b>1.58)return false;
+            m.fillets.push_back({x,x+w,a,b});
+        }
+        else if(tag=="cork"){
+            if(w<128 || w>2048 || h<32 || h>320 || m.corks.size()>=96)return false;
+            m.corks.push_back({x,y,w,h});
+        }
+        else if(tag=="environment"){
+            if(x!=1 && x!=2 && x!=3)return false;
             m.environment=int(x);
         }
         else if(tag=="free")m.goalMode=1;
@@ -66,8 +99,13 @@ inline bool atelier(const std::string& data,Course& result)
             if(w<=0 || h>=0 || m.pools.size()>=128)return false;
             m.pools.push_back({x,x+w,y,y+h});
         }
-        else if(tag=="ceilingSpike")m.ceilingSpikes.push_back(p);
-        else if(tag=="spike") m.spikes.push_back({x,y+16});
+        else if(tag=="ceilingSpike" || tag=="spike"){
+            if((w && (w<4 || w>4096)) || (h && (h<4 || h>2400)))return false;
+            if(!w)w=46;
+            if(!h)h=32;
+            if(tag=="spike")m.spikes.emplace_back(x,y+h/2,w,h);
+            else m.ceilingSpikes.emplace_back(x,y,w,h);
+        }
         else if(tag=="spring") {m.pads.push_back(x);m.springZ.push_back(y);m.padAngles.push_back(b*tau/360.);m.springPower.push_back(int(std::clamp(a,4.,24.)));}
         else if(tag=="tv") {if(b && island)m.springMonitor=int(m.boxes.size());m.boxes.push_back(p);m.prizes.push_back(int(a));}
         else if(tag=="swing") m.swings.push_back(p);
@@ -76,7 +114,7 @@ inline bool atelier(const std::string& data,Course& result)
         else if(tag=="bot")
         {
             if(a<0 || a>8 || b<0 || b>4 || w<0 || w>4096 || c<0 || c>16) return false;
-            m.guards.push_back(x);m.foes.push_back({Kind(int(a)),y,d<0?-1:1,int(b),w,c});
+            m.guards.push_back(x);m.foes.push_back({Kind(int(a)),y,d<0?-1:1,int(b),w,c,a==2 && h>0?h:264.84375});
         }
         else
         {
@@ -95,7 +133,7 @@ inline bool atelier(const std::string& data,Course& result)
             {
                 if(w<40 || w>256) return false;
                 m.loops.push_back({x,w,y});
-                if(!a)m.decks.push_back({x-128,x+128,y+2*w,y+2*w,11});
+                if(island && !a)m.decks.push_back({x-128,x+128,y+2*w,y+2*w,11});
             }
             else if(tag=="fall") {if(w>1024)return false;m.falls.push_back({x,y,w});}
             else if(tag=="vine") m.vines.push_back({x,x+w,y,y+h,11});
@@ -137,8 +175,21 @@ inline bool atelier(const std::string& data,Course& result)
             else return false;
         }
     }
-    if(tag!="end" || m.profile.size()<2 || m.decks.size()>1500 || parts>3000 || m.guards.size()>512 ||
+    if(tag!="end" || m.profile.size()<2 || m.decks.size()>12000 || parts>3000 || m.guards.size()>512 ||
        m.loops.size()>160 || m.falls.size()>96 || m.passages.size()>96 || m.boxes.size()>1024) return false;
+    // Continue an almost vertical arc tangent up its final riser. Keep the
+    // underside fixed and use the same subpixel strip for mesh and physics.
+    for(size_t i=1;i<m.decks.size();++i){
+        auto& l=m.decks[i-1];auto& r=m.decks[i];
+        if(!l.block() || l.type!=r.type || std::abs(l.right-r.left)>.0001 ||
+           std::abs(l.baseAt(l.right)-r.baseAt(r.left))>.001)continue;
+        double rise=r.a-l.b;
+        if(rise>0 && rise<=96 && l.right-l.left<.2 && l.b-l.a>1){
+            l.b=r.a;l.cycleTicks+=rise;
+        }else if(rise<0 && rise>=-96 && r.right-r.left<.2 && r.a-r.b>1){
+            r.a=l.b;r.radius-=rise;
+        }
+    }
     auto order=[](Point a,Point b){return a.x<b.x;};
     std::stable_sort(m.profile.begin(),m.profile.end(),order);
     if(m.profile.front().x==m.profile.back().x)return false;

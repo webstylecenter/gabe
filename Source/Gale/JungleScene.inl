@@ -13,7 +13,7 @@ for(int Start=-960;Start<Course.finish+960;Start+=960)
         bool Burnt=Course.scorched(X);
         double H=Random(550,1050)+Layer*180;
         double Width=Random(13,38)+Layer*8;
-        Vec Base{X,Random(226,370)+Layer*480,Course.ground(X)-Random(140,310)};
+        Vec Base{X,Random(226,370)+Layer*480,(Course.blocks?Course.spawn.z:Course.ground(X))-Random(140,310)};
         Paint Timber=Paint{Burnt?0x2b2020u:0x493d28u}.tint(Random(.55,1.18));
         Vec Axis{Random(-156,156),Random(-65,65),H};
         Vec Last=Base;
@@ -45,7 +45,7 @@ for(int Start=-960;Start<Course.finish+960;Start+=960)
         if(!Layer && !Burnt) Forest.palm(Base+up*110,Random(320,530));
         if(!Layer && Burnt)
         {
-            Vec Root{X,92,Course.ground(X)-4};
+            Vec Root{X,92,(Course.blocks?Course.spawn.z:Course.ground(X))-4};
             Wood.tube(Root,Root+up*112+right*20,24,12,Timber,9);
             if(Root.z<-440) continue;
             for(int J=0;J<6;++J)

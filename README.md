@@ -12,13 +12,23 @@ Run [Start-Gale-Studio.bat](Start-Gale-Studio.bat). It starts a local Node.js se
 
 ### Build and test a route
 
-1. **New** starts a flat course. **Level 2** loads an editable copy of Angel Island. **Open playground** provides a short example. Export a copy before switching projects.
+1. **New** creates a single start block surrounded by open space. **Level 2** loads an editable copy of Angel Island. **Open playground** provides a short example. Export a copy before switching projects.
 2. Choose a tool and click or drag on the map. One unit is 4 cm. X increases to the right and Y increases upward. Drag the overview to navigate. Scroll to zoom, or hold Space and drag to pan.
-3. Press **V** or right-click for Select. Drag an object to move it. Yellow handles modify shape or travel. Arrow keys move by the grid spacing. Hold Shift to move by one unit. Ctrl+D duplicates, Delete removes, Ctrl+Z undoes and Ctrl+Y redoes.
+3. Press **V** or right-click for Select. Drag an object to move it. Yellow handles modify shape or travel. Arrow keys move the selected node or object by one unit. Alt+click through an AI note to select the object underneath. Dragging also defaults to one unit. Choose a larger Grid value for coarser moves. Shift+Arrow uses at least eight units. Ctrl+D duplicates, Delete removes, Ctrl+Z undoes and Ctrl+Y redoes.
 4. Place a **Test spawn** to try a specific section. Remove it to start at the beginning. New courses grow with your layout. They have no automatic finish. Level 2 keeps its original event positions, water zones, hollow tree and special puzzle logic.
 5. Choose **Publish to Unreal** or press **Ctrl+S**. Click the running Play viewport and press **6** to restart with the latest published layout. Press **2** to load the original Angel Island. A layout change does not require a C++ build.
 
-### Freeform passages
+### Building with blocks
+
+![Independent floors and a curved platform](Preview/GaleBlocks.png)
+
+- **New** starts with a single editable block. Leave gaps for pits. Stack blocks to form rooms and tunnels. Place a **Floor / wall**, **Leaf wall** or **Platform** with a click or drag. Each placement returns to Select. A platform lets the player jump through it straight up or diagonally and land on the way down.
+- Choose **Add node** and click any block edge. Drag the new node, including vertically or back to the left. Click an edge to highlight it in yellow and scroll to bend it into a circular arc. Shift gives finer control. Split edge inserts a midpoint. Avoid crossing the outline through itself. Use separate blocks to enclose a void.
+- Select a floor and choose **Set as start block** to move the start. A test spawn overrides this. Under **Course**, set **Death line Y** below the lowest route. A red **Death block** takes a life on contact, even with rings or a shield.
+- Select a tree and scroll over it to resize it from its base. Ctrl+wheel over a loaded reference scales it around the pointer. Ctrl+Shift+wheel makes fine corrections. Place **3 rings** to create three independent rings, spaced 20 units apart.
+- **Convert to blocks** converts an older custom course in the current draft. Each ground span becomes an independent block. Existing curved edges and cave cuts may produce extra points or small blocks. Review seams and supports before publishing. Ctrl+Z reverses the conversion. The scripted Level 2 template retains its original terrain.
+
+### Freeform passages in legacy layouts
 
 Open [Hidden chamber](Preview/ContourExample.json) with **Open** to edit the example. Export your current draft first.
 
@@ -29,9 +39,27 @@ Open [Hidden chamber](Preview/ContourExample.json) with **Open** to edit the exa
 3. Drag a node or select a red edge. Scroll over the yellow edge to bend it. Use **Split edge** to add a handle. Node coordinates are offsets from the contour origin. Two nodes can share X, including ordinary ground nodes. Ground nodes are sorted by X. Contour nodes keep click order.
 4. Use at least 52 units of clearance. Avoid self-intersections and overlapping cuts. Shape a continuous passage as one contour. A circle carves a chamber. Use **Loop** for a running loop.
 
+### Game camera and HUD
+
+Choose **Course → Game camera** before publishing. **Wide · 240** is the Studio default for widescreen play. **Classic · 224** moves closer and **Open · 272** shows more of the course. The number is the approximate visible height in level units on the gameplay plane. These are Gale presets. **Gale · Dynamic** restores the original speed-based zoom. Scripted camera sequences can temporarily take over. The canvas zoom in Studio is independent.
+
+The ring panel pulses red when empty. The clock counts gameplay time in minutes and seconds. Score and remaining lives appear below.
+
+### Corkscrews and ground curves
+
+Choose **Build → Corkscrew**. Drag right to set the width and up to set the height. Both ends are level. Connect them to a floor or platform and leave room for a run-up. Enter either end at three or more units per tick to roll through the full twist automatically. Slower approaches drop through the gap. The mint and gold line shows the side view of the 3D track.
+
+On steep legacy ground, scrolling beyond the circular tangent tightens the bend into a quarter pipe. Approach at speed with a spring or spin dash. A slow runner slides back. A vertical lip launches straight up. Steer in the air or release the controls to fall back. Use a separate ground node for intentional dips.
+
+At a sharp drop on a shaped block, the runner leaves the edge with the incoming velocity. Roll into a steep bank at speed to launch diagonally where it meets a flat crest.
+
+### Loop routes
+
+Studio loops have a circular track with no automatic roof or support blocks. Build any surrounding platforms separately. Select an older loop and click **Configure entrances** to add editable leads. New loops start with two routes. Each route can be entered from either end. If routes overlap, an explicit entrance takes priority. Choose **Route 1** or **Route 2** and drag the **IN** and **OUT** handles to the floor ends. The lines meet the circle tangentially. The top handle changes radius. Coordinates are offsets from the bottom center. To enter vertically from below on the right, place IN one radius to the right of center and choose counterclockwise travel. Use **Share this exit** to copy the active destination to the other route. Use **Remove second route** to keep one reversible path. Enter at four or more units per tick.
+
 ### Environment
 
-Choose **Course → Environment** in the right sidebar. The thumbnail is an example of the lighting and scenery in Unreal. Choose **Sunbreak Coast**, **Angel Island · Jungle** or **Angel Island · Scorched** on a custom course. A Level 2 copy uses **Angel Island · Story** by default and changes scenery at its original fire event. A fixed jungle selection overrides that visual transition. All choices preserve the route, actors and collision. Publish and press **6** in Play to see your course.
+Choose **Course → Environment** in the right sidebar. The thumbnail is an example of the lighting and scenery in Unreal. Choose **Spring Meadow**, **Sunbreak Coast**, **Angel Island · Jungle** or **Angel Island · Scorched** on a custom course. Spring Meadow adds a sandy bay, moving surf and cloud banks, distant ridges, gulls and 3D wildflowers. It hides the automatic coastal palms and turbines. Trees you placed remain visible. A Level 2 copy uses **Angel Island · Story** by default and changes scenery at its original fire event. A fixed jungle selection overrides that visual transition. All choices preserve the route, actors and collision. Publish and press **6** in Play to see your course.
 
 Water zones include a curved far shore, a rippling surface, shoreline plants and submerged stones. The top border remains the gameplay waterline.
 
@@ -39,23 +67,24 @@ Water zones include a curved far shore, a rippling surface, shoreline plants and
 
 - In **Gameplay**, drag **Water zone** across the pool. The upper edge defines the waterline. Select a border to edit width or depth. The runner moves more slowly and falls more gradually underwater. **Waterfall** on the Background layer is visual only.
 - Drag **Falling logs** down through a waterfall. The columns cycle every eight seconds. Adjust width, drop and count under Properties. A 624-unit drop works well with ten logs. Hold jump for height and jump again on landing to climb against the flow. Use **Motion** to preview spacing.
-- Place **Ceiling spikes** at the underside of a ceiling. Their tips hang 32 units below the clicked point.
+- Set **Width** and **Height** on floor and ceiling spikes or drag the yellow handles. Both start at 46 × 32 units and resize around the center of the base. Ceiling spikes point down.
+- For a fish with **Default** behavior, drag the upper yellow handle or set **Jump height**. The dashed line runs from the starting point to the peak. Turn on **Motion** to preview the jump.
 - Studio **Crumble** ledges support the runner for one second after landing. The free tip then gives way first.
 - Select a **Boss** and set **Boss type** to **Airship** for aimed shots or **Fire Breather** for diving passes with three fireballs. Both release a finish pole after defeat.
 - **Load published level** in Course restores the latest local publication. Ctrl+Z returns to the previous draft.
 
 ### Devices and goals
 
-- Use **Side spring** or **Diagonal** and choose left or right under **Direction**. All springs share the same direction and impulse settings.
+- Use **Side spring** or **Diagonal** and choose left or right under **Direction**. All springs share the same direction and impulse settings. Horizontal springs support the runner on top. Approach the colored face to trigger a launch.
 - Drag a **Lift** to set travel. Drag its right edge or set **Width**. The other handle controls its destination.
 - Place one **Finish pole** or **Boss**. Each replaces the previous goal. Set **Hits to defeat** and place the boss at the intended pole base. It flies above that point. After defeating it, touch the new pole to finish. Older courses retain their finish until replaced or removed.
 - Select **Boulder** and change **Rock height** or drag the upper handle to resize it from its base. The lower handle moves only the base. **Extend to floor** keeps the top in place and fits the base to the nearest surface below the center. **Rest on floor** preserves the height.
 - **Crumble** automatically places the thick end against the closest supporting edge. Choose **Wall side** to override it when both ends touch a floor. The tip falls first.
 - Place or drag a tree near the desired ground, floor or platform. **Support** lists surfaces at that X by height. Choose **Manual** to unlock the height. A supported tree moves with its floor when you edit the layout. Select a tree and click **Attach monkey**. The branch and monkey follow the tree. Select a loose monkey and choose **Add tree under monkey** to fit a new background tree between its tail and the floor below. You can also attach it to the nearest tree. Drag the enemy away to detach it.
 
-### Curves and underground routes
+### Curves and underground routes in legacy layouts
 
-- Add ground nodes at the ends of the section you want to shape. In Select mode, click the line between them. The selected edge turns yellow. Scroll up over it for a hill or down for a dip. Shift gives finer control. Ctrl+wheel zooms instead. You can also enter a signed **Midpoint offset** or choose **Reset curve**.
+- Add ground nodes at the ends of the section you want to shape. In Select mode, click the line between them. The selected edge turns yellow. Scroll up over it for a hill or down for a dip. Shift gives finer control. Ctrl+wheel zooms the view when no reference is loaded. You can also enter a signed **Midpoint offset** or choose **Reset curve**.
 - The same controls work on floors, walls, platforms, ramps and cave floors. A ramp adds an upward impulse as you leave the right edge at speed. A platform allows entry from below. A solid floor also stops you from underneath.
 - Drag **Cave** between two points on the surface for a curved underpass. Drag inside the soil to draw an underground segment. Match adjoining endpoints on the grid. Set **Clearance** to control headroom. The roof opens where it reaches the surface. Elsewhere the ground above remains playable. A fully enclosed room needs an entrance or a test spawn.
 - For a fork, continue the surface with a platform over the opening or provide a jump to the upper lane. Keep adjacent passages separated by rock. Avoid crossing fixed level events and automatic tunnels. The editor cannot determine whether every jump or junction is playable.
@@ -149,6 +178,7 @@ Run **Test-Gale.bat** from an x64 Native Tools Command Prompt. With Node.js inst
 
 - Sunbreak.h defines course geometry. Run.h and HillRun.inl handle movement and collisions at 60 Hz. GaleMode.cpp handles input, camera, HUD and scene construction. The renderer interpolates between steps and reuses nearby ring meshes.
 - Atelier/compile.js samples ground curves and serializes the course for Source/Gale/Atelier.h. StudioScenery.inl builds cave walls using the same heights as gameplay.
+- The Spring Meadow panorama uses the material in `Content/CoastArt/M_SpringMeadow.uasset`. To rebuild it after editing `Tools/SpringMeadow.ush`, run UnrealEditor-Cmd with the project path and `-run=pythonscript -script="<project>/Tools/SpringMeadow.py" -nullrhi -unattended`. Studio.h generates the foreground flowers and turf.
 - For camera checks, run UnrealEditor.exe with the absolute .uproject path and `-game -windowed -ResX=1600 -ResY=900 -GaleLevel=2 -GaleStill`. Use `-GaleView=6490 -GaleSteps=57` for the tree, `-GaleView=11487 -GaleSteps=205` for the flamethrower, or X 12364 and 21750 for tunnel views. Use `-GaleLevel=6` for Studio. The editor-only flag `-GaleStudioPreview` reads Intermediate/Checks/Layers.track instead of the published course.
 - Optional Blender previews use `cl /std:c++20 /EHsc /O2 Tools\Export.cpp`, then Export.exe and `blender -b -P Tools/Preview.py -- loop 1440` or `-- ride 1120`. These overwrite Coast.obj and Coast.mtl. Blender is not required for gameplay.
 

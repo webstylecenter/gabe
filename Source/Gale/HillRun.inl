@@ -21,7 +21,7 @@ struct Shot { Point p; double dx,dz; int life; int delay=0,owner=-1; };
 std::vector<Shot> shots;
 std::vector<unsigned char> opened;
 std::vector<double> sag;
-int chuteIndex=-1;
+int chuteIndex=-1,corkIndex=-1;
 double chuteU=0;
 Point chuteAhead(double distance) const
 {
@@ -285,7 +285,7 @@ void patrol()
         if(kind==Kind::Fish)
         {
             double t=e.steps;
-            e.z=map.foes[i].z+t*(7-.046875*(t-1));
+            e.z=spec.z+t*(7-.046875*(t-1))*(spec.jumpHeight/264.84375);
             if(++e.steps>150) {e.steps=0;e.z=map.foes[i].z;}
             continue;
         }
@@ -408,6 +408,57 @@ void solidContacts(double old,double before,bool walk)
         }
         if(!d.solid() || x<d.left-10 || x>d.right+10 || fallTime(i,x)>=0) continue;
         double h=deckTop(i,x);
+        if(d.block()){
+            const double half=rolling || attack ? 7. : 9.;
+            double l=std::max(x-half,d.left),r=std::min(x+half,d.right);
+            if(l>=r)continue;
+            // Clip the strip to the body's vertical span. Tapered ends can
+            // have zero thickness at the boundary, yet still form a wall.
+            double lo=d.left,hi=d.right;
+            auto clip=[&](double u,double v){
+                if(u<=0 && v<=0){hi=lo;return;}
+                if(u>0 && v>0)return;
+                double crossing=d.left+(d.right-d.left)*u/(u-v);
+                if(u<=0)lo=std::max(lo,crossing);
+                else hi=std::min(hi,crossing);
+            };
+            clip(d.a-before-.01,d.b-before-.01);
+            clip(before+head-d.baseAt(d.left)-.01,before+head-d.baseAt(d.right)-.01);
+            if(lo<hi && x!=old){
+                bool right=x>old;
+                double edge=right?lo:hi;
+                // Walk across continuous top samples, including the near
+                // vertical end of a quarter pipe. Test real steps separately.
+                bool ramp=false;
+                if(walk){
+                    int k=int(i),dir=right?1:-1;
+                    for(;;){
+                        const auto& part=map.decks[k];
+                        double edgeX=right?part.left:part.right;
+                        if(k==support || (std::abs(edgeX-old)<=half+17 && std::abs((right?part.a:part.b)-before)<.01)){
+                            ramp=true;break;
+                        }
+                        if((edgeX-old)*dir<0 || k-dir<0 || k-dir>=int(map.decks.size()))break;
+                        const auto& prev=map.decks[k-dir];
+                        if(!prev.block() || std::abs(edgeX-(right?prev.right:prev.left))>.001 ||
+                           std::abs(right?prev.b-part.a:prev.a-part.b)>.001)break;
+                        k-=dir;
+                    }
+                }
+                if(!ramp){
+                    if(right && old<=edge && x+half>edge){x=std::min(x,edge-half);vx=0;}
+                    if(!right && old>=edge && x-half<edge){x=std::max(x,edge+half);vx=0;}
+                }
+            }
+            l=std::max(x-half,d.left);r=std::min(x+half,d.right);
+            if(l+.00001<r){
+                double bottom=std::min(d.baseAt(l),d.baseAt(r));
+                if(before<=bottom && z+head>bottom && vz>=0){
+                    z=bottom-head;vz=0;
+                }
+            }
+            continue;
+        }
         if(d.type==9 && rolling && std::abs(vx)>=4.5 && z<h && z+head>h-d.depth() &&
            ((old+7<=d.left && x+7>=d.left) || (old-7>=d.right && x-7<=d.right)))
         {
@@ -470,6 +521,11 @@ void solidContacts(double old,double before,bool walk)
         slab(b.x-15,b.x+15,b.z+15,b.z-15,0,0);
     }
     // A cliff must not snap the player to its top on a single step.
+    if(walk && support<0 && std::abs(map.ground(old)-before)<1){
+        for(const auto& f:map.fillets)
+            if(std::min(old,x)<f.right && std::max(old,x)>f.left &&
+               map.ground(x)<=map.ground(std::clamp(x,f.left,f.right))+2)return;
+    }
     if((!map.jungle || map.workshop) && !map.carved(x) && !map.carved(old) && !map.climbing(old) && map.ground(x)>std::max(before,z)+std::max(.1,std::abs(x-old)*1.6) &&
        map.ground(old)<=before+1 && std::abs(x-old)>0)
     { x=old;vx=0; }
@@ -494,6 +550,14 @@ void hillStep(Input in)
             else shield=std::max(shield,8);
         }
 
+    }
+    if(corkIndex>=0){
+        const auto& rail=map.corks[corkIndex];
+        rotation+=vx*3.4;
+        x=std::clamp(x+vx,rail.x,rail.x+rail.width);
+        z=rail.topAt(x);
+        if(x==rail.x || x==rail.x+rail.width){corkIndex=-1;grounded=true;rolling=in.down;attack=false;}
+        return;
     }
     if(vineDelay) --vineDelay;
     if(!grounded && !stun && !vineDelay && vineIndex<0 && vx>0)
@@ -632,6 +696,45 @@ void hillStep(Input in)
     }
     vx=std::clamp(vx,-17.,17.);
     x=std::clamp(x+vx*std::cos(tilt),arenaTime && (health || defeat<180) ? arenaEnd()-500 : -72.,arenaTime && (health || defeat<180) ? arenaEnd()-204 : map.finish+(map.jungle?148:0));
+    // Spend speed along connected straight samples, not along X. On
+    // tight arcs one tick can cross many samples of very different slope.
+    int surface=-1;
+    if(walk && support>=0 && map.decks[support].block()){
+        int dir=vx<0?-1:1;
+        double remaining=std::abs(vx);
+        surface=support;x=old;
+        while(remaining>0){
+            const auto& part=map.decks[surface];
+            double end=dir>0?part.right:part.left;
+            double cosine=(part.right-part.left)/std::hypot(part.right-part.left,part.b-part.a);
+            double distance=std::abs(end-x)/cosine;
+            if(remaining<=distance){x+=dir*remaining*cosine;break;}
+            x=end;remaining-=distance;
+            int k=surface+dir;
+            if(k<0 || k>=int(map.decks.size()) || !map.decks[k].block() ||
+                std::abs(end-(dir>0?map.decks[k].left:map.decks[k].right))>.001 ||
+                std::abs(dir>0?part.b-map.decks[k].a:part.a-map.decks[k].b)>.001){
+                x+=dir*remaining*cosine;surface=-1;break;
+            }
+            // A sharp convex break cannot supply the force needed to keep
+            // the runner glued to the surface. Leave on the incoming tangent.
+            const auto& following=map.decks[k];
+            double incoming=std::atan2(dir*(part.b-part.a),part.right-part.left);
+            double outgoing=std::atan2(dir*(following.b-following.a),following.right-following.left);
+            bool cliff=outgoing< -1.32 && incoming>-.65;
+            bool crest=incoming>.68 && incoming-outgoing>.62 && std::abs(vx)>=7;
+            if(cliff || crest){
+                z=dir>0?part.b:part.a;
+                vz=std::abs(vx)*std::sin(incoming);vx*=std::cos(incoming);
+                x+=dir*remaining*std::cos(incoming);
+                z+=remaining*std::sin(incoming);
+                grounded=false;support=-1;grace=cliff?6:0;tilt=0;
+                attack=rolling;return;
+            }
+            surface=k;
+        }
+        x=std::clamp(x,-72.,double(map.finish));
+    }
     if(map.jungle)
     {
         if(old>=13848 && old<=13992 && before<-484)
@@ -728,6 +831,86 @@ void hillStep(Input in)
             return;
         }
     }
+    // Sweep each entrance plane in its own tangent frame. A vertical
+    // entrance is crossed by jumping or falling, even without X motion.
+    if(!cooldown)for(size_t i=0;i<map.loops.size();++i){
+        const auto& ring=map.loops[i];
+        // Prefer an explicitly authored entrance before trying the return
+        // trip from an exit. Preserve the same circle and leads in reverse.
+        for(int j=0;j<2*ring.count;++j){
+            auto route=ring.routes[j%ring.count];
+            if(j>=ring.count){
+                std::swap(route.start,route.finish);
+                std::swap(route.approach,route.runout);
+                route.direction=-route.direction;
+            }
+            auto mouth=ring.lead(route,false,route.approach);
+            double dx=route.direction*std::cos(route.start),dz=route.direction*std::sin(route.start);
+            double a=(old-mouth.x)*dx+(before-mouth.z)*dz;
+            double b=(x-mouth.x)*dx+(z-mouth.z)*dz;
+            if(a>route.approach+.001 || b<=0 || b<=a || (walk?vx*(dx*std::cos(tilt)+dz*std::sin(tilt)):vx*dx+vz*dz)<2 || std::abs((old-mouth.x)*dz-(before-mouth.z)*dx)>16 ||
+               std::hypot(vx,vz)<4)continue;
+            loop=int(i);activeLead=route;routeDistance=b;entry=route.direction;
+            vx=entry*std::max(std::sqrt(ring.radius*1.27),std::hypot(vx,vz));
+            grounded=true;support=-1;vz=0;launchTime=0;
+            followLoop(ring);return;
+        }
+    }
+    if(walk && support<0 && std::abs(map.ground(old)-before)<1){
+        // Consume speed along the quarter pipe, including its last nearly
+        // vertical sample. Release just outside a stacked vertical wall.
+        for(const auto& f:map.fillets){
+            int dir=f.exitRight>1.43?1:f.exitLeft>1.43?-1:0;
+            if(!dir || vx*dir<=0 || old<f.left || old>f.right)continue;
+            double end=dir>0?f.right:f.left;
+            double foot=end-dir*.00001;
+            double lip=map.ground(foot);
+            if(std::abs(vx)<7 && std::abs(map.angle(old))>.86){
+                vx=-dir*2.5;rolling=true;bankSlip=16;x=old;break;
+            }
+            double distance=std::abs(vx);
+            auto it=std::upper_bound(map.profile.begin(),map.profile.end(),old,
+                [](double at,Point pt){return at<pt.x;});
+            double at=old,level=before;
+            if(dir<0 && it!=map.profile.begin())--it;
+            while(it!=map.profile.end()){
+                double nextX=dir>0?std::min(it->x,foot):std::max(it->x,foot);
+                double nextZ=map.ground(nextX);
+                double length=std::hypot(nextX-at,nextZ-level);
+                if(length>distance){
+                    x=at+(nextX-at)*distance/length;break;
+                }
+                if(nextX==foot){
+                    x=end-dir*.01;z=lip;vz=std::abs(vx);vx=0;
+                    grounded=rolling=attack=false;tilt=0;support=-1;grace=launchTime=0;
+                    return;
+                }
+                distance-=length;at=nextX;level=nextZ;
+                if(dir<0 && it==map.profile.begin())break;
+                it+=dir;
+            }
+            break;
+        }
+    }
+    if(walk && std::abs(vx)>=3){
+        for(size_t i=0;i<map.corks.size();++i){
+            const auto& rail=map.corks[i];
+            double mouth=vx>0?rail.x:rail.x+rail.width;
+            if((old-mouth)*vx<=0 && (x-mouth)*vx>0 && std::abs(before-rail.z)<12){
+                corkIndex=int(i);support=-1;grounded=false;rolling=attack=true;
+                vx=std::copysign(std::max(6.,std::abs(vx)),vx);
+                tilt=vz=0;z=rail.topAt(x);return;
+            }
+        }
+        if(support<0 && std::abs(map.ground(old)-before)<1)
+            for(const auto& f:map.fillets){
+                double end=vx>0?f.right:f.left,angle=vx>0?f.exitRight:f.exitLeft;
+                if(angle>1.43 || angle<.83 || (old-end)*vx>=0 || (x-end)*vx<0)continue;
+                x=end;z=map.ground(end);vz=std::min(12.,std::abs(vx)*std::sin(angle));
+                vx*=std::max(.32,std::cos(angle));grounded=false;tilt=0;launchTime=12;
+                rolling=attack=true;return;
+            }
+    }
     if(map.workshop && walk && vx>=3)
         for(auto ramp:map.kickers)
             if(old<ramp.x && x>=ramp.x && std::abs(before-ramp.z)<24)
@@ -737,6 +920,35 @@ void hillStep(Input in)
                 events.push_back({Cue::Boost,center()});
                 return;
             }
+    // Side springs are 32 high, centered ten units above the editor
+    // anchor. Only entering the outward face can fire the spring.
+    double springFloor=-1e9;
+    for(size_t i=0;i<map.pads.size();++i){
+        double dir=std::sin(map.padAngle(i));
+        if(std::abs(dir)<.9999)continue;
+        double top=map.springZ[i]+26,base=top-32;
+        double half=rolling || attack?7.:9.,head=rolling || attack?28.:38.;
+        double from=(old-map.pads[i])*dir,to=(x-map.pads[i])*dir;
+        double face=16+half,back=-2-half;
+        if(to<back || to>face)continue;
+        if(before>=top-(walk?3.:.01) && (walk || (vz<=0 && z<=top))){
+            springFloor=std::max(springFloor,top);continue;
+        }
+        if(before+head<=base && z+head>base){
+            z=base-head;vz=0;continue;
+        }
+        if(z>=top || z+head<=base)continue;
+        if(from>=face-.001 && to<from){
+            x=map.pads[i]+dir*face;
+            if(!cooldown){
+                grounded=attack=false;rolling=true;support=-1;tilt=vz=0;
+                springIndex=int(i);springTick=ticks;cooldown=18;launchTime=14;
+                vx=dir*(i<map.springPower.size()?map.springPower[i]:10);
+                facing=dir>0?1:-1;events.push_back({Cue::Jump,center()});return;
+            }
+            vx=0;
+        }else if(from<=back+.001 && to>from){x=map.pads[i]+dir*back;vx=0;}
+    }
     solidContacts(old,before,walk);
     double floor=map.jungle?jungleFloor(x):map.ground(x);
     const auto* passage=map.corridor(x,before);
@@ -770,9 +982,13 @@ void hillStep(Input in)
         if(d.type==LogStream && d.phase(ticks,480)==0)continue;
         double previous=d.height(old-d.shift(ticks-1),ticks-1,sag[i]);
         if(d.type==5) previous-=std::clamp(age(i)-1,0,8);
-        if(d.type==0 && d.radius>0 && (at<d.left || at>d.right)) continue;
+        if((d.block() || (d.type==0 && d.radius>0)) && (at<d.left || at>d.right)) continue;
         bool seam=d.terrain() && support>=0 && map.decks[support].terrain() && std::abs(previous-before)<10;
         bool carry=walk && (support==int(i) || (std::abs(h-before)<12 && (d.solid() || before>=previous-.1 || seam)));
+        if(d.block()){
+            carry=surface==int(i) || (walk && std::abs(h-before)<18 &&
+                (d.solid() || before>=previous-.1 || (seam && support>=0 && map.decks[support].type==31)));
+        }
         // A rising lift may overtake the player during the last upward
         // step. Require actual downward travel before taking a new rider.
         bool land=before>=previous-.1 && z<=h && z<=before && vz<=0;
@@ -798,6 +1014,7 @@ void hillStep(Input in)
             double roof=map.roof(t,x);
             if(roof>floor) { floor=roof; next=-1; }
         }
+    if(springFloor>floor){floor=springFloor;next=-1;}
     if((walk && floor>=before-19) || (z<=floor && vz<=0))
     {
         grounded=true;
@@ -841,7 +1058,7 @@ void hillStep(Input in)
         for(size_t i=0;i<map.loops.size();++i)
         {
             auto l=map.loops[i];
-            if(cooldown || std::abs(z-l.elevation)>15 || (old-l.x)*(x-l.x)>0 || old==x) continue;
+            if(l.count || cooldown || std::abs(z-l.elevation)>15 || (old-l.x)*(x-l.x)>0 || old==x) continue;
             if(std::abs(vx)<4) continue;
             entry=vx>0 ? 1 : -1;
             vx=entry*std::max(map.workshop?std::max(11.,std::sqrt(l.radius*1.27)):11.,std::abs(vx));
@@ -853,13 +1070,18 @@ void hillStep(Input in)
     }
     else
     {
-        if(walk) {grace=6; attack=rolling;}
+        if(walk) {
+            grace=6;attack=rolling;
+            if(map.workshop && !map.jungle && (support<0 || map.decks[support].block())){
+                vz=vx*std::sin(tilt);vx*=std::cos(tilt);
+            }
+        }
         grounded=false;
         support=-1;
         tilt=0;
     }
     for(size_t i=0;i<map.pads.size();++i)
-        if(!cooldown && std::abs(map.pads[i]-x)<(map.padAngle(i)?22:16) &&
+        if(!cooldown && std::abs(std::sin(map.padAngle(i)))<.9999 && std::abs(map.pads[i]-x)<(map.padAngle(i)?22:16) &&
            std::abs(z-map.springZ[i])<24 && (vz<=0 || map.padAngle(i)!=0))
         {
             grounded=rolling=attack=false;
@@ -940,9 +1162,9 @@ void encounters(Point p)
     {
         double head=z+(rolling || attack ? 31 : 40);
         for(auto s:map.spikes)
-            if(std::abs(s.x-x)<23 && head>s.z-16 && z<s.z+16) {damage();return;}
+            if(std::abs(s.x-x)<s.width/2 && head>s.z-s.height/2 && z<s.z+s.height/2) {damage();return;}
         for(auto s:map.ceilingSpikes)
-            if(std::abs(s.x-x)<23 && head>s.z-32 && z<s.z) {damage();return;}
+            if(std::abs(s.x-x)<s.width/2 && head>s.z-s.height && z<s.z) {damage();return;}
         for(auto s:map.teeth)
             if(std::abs(s.x-x)<12 && head>s.z && z<s.z+32) {damage();return;}
         for(auto s:map.wallTeeth)

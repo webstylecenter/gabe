@@ -359,7 +359,7 @@ void AGaleMode::ResetView()
 {
     Frozen=Pending=false;
     Debt=PreviousAngle=PreviousSpin=AfterGoal=0;
-    Previous=At(Run.x,Run.z);
+    Previous=At(Run.x,Run.z,Run.treeDepth());
     Motes.Reset();
     Dice.Reset();
     Present(0);
@@ -451,7 +451,7 @@ void AGaleMode::DressCoast(const Gale::Art::Garden& Vista)
         for(double X=-460;X<Course.finish+512;X+=Jitter(34,83))
         {
             if(Course.carved(X) || Course.openSpan(X) || (Course.jungle && (std::abs(X-6496)<170 || std::abs(X-Course.bridgeX)<380 || std::abs(X-(Course.second-256))<244))) continue;
-            double Z=Course.ground(X);
+            double Z=Course.blocks?Course.spawn.z-128:Course.ground(X);
             bool Ash=Course.scorched(X);
             double H=Jitter(55,205);
             Place(Stone+Stream.RandRange(0,5),At(X,Z-38,-Jitter(140,310)),V(H,H,H),R(0,Jitter(0,360),0));
@@ -461,7 +461,7 @@ void AGaleMode::DressCoast(const Gale::Art::Garden& Vista)
                 Place(Fern+Stream.RandRange(0,3),At(X,Z+H*.28,-85),V(H*1.4,H,H),R(0,Jitter(0,360),0));
             }
         }
-        for(double X=-384;X<(Course.environment?Course.finish+384:Course.beacon);X+=Jitter(3,8))
+        for(double X=-384;!Course.blocks && X<(Course.environment?Course.finish+384:Course.beacon);X+=Jitter(3,8))
             if(!Course.scorched(X) && !Course.carved(X)) Place(Turf+Stream.RandRange(0,3),At(X,Course.ground(X)+2,-27),V(14,14,Jitter(7,15)),R(0,Jitter(0,360),0));
     }
     else
@@ -495,7 +495,7 @@ void AGaleMode::DressCoast(const Gale::Art::Garden& Vista)
             Place(Fern+I%4,At(X,Z+22,-23),V(44,40,25),R(0,I*73,0));
         }
     }
-    for(double X=-420;X<Course.finish+420;X+=Jitter(42,95))
+    for(double X=-420;!Course.blocks && X<Course.finish+420;X+=Jitter(42,95))
     {
         if(Course.carved(X) || Course.covered(X) || Course.byFalls(X,24)) continue;
         double Ground=Course.ground(X);
@@ -512,7 +512,7 @@ void AGaleMode::DressCoast(const Gale::Art::Garden& Vista)
         Place(Fern+Stream.RandRange(0,3),At(X,Ground+.16*Span,-43),
               V(Span,Span,.44*Span),R(0,Jitter(0,360),0));
     }
-    for(double X=-400;Climate!=3 && X<Course.finish+400;X+=Jitter(1.1,2.4))
+    for(double X=-400;!Course.blocks && Climate!=3 && X<Course.finish+400;X+=Jitter(1.1,2.4))
     {
         if(Course.carved(X) || Course.covered(X)) continue;
         double H=Jitter(6,14);
@@ -529,7 +529,7 @@ void AGaleMode::DressCoast(const Gale::Art::Garden& Vista)
         for(int32 I=0;I<3;++I)
             Place(Fern+Stream.RandRange(0,3),Base+At(Jitter(-16,16),8,12),V(72,66,34),R(0,Jitter(0,360),0));
     }
-    for(double X=-400;Climate!=3 && X<Course.finish+400;X+=Jitter(4,12))
+    for(double X=-400;!Course.blocks && Climate!=3 && X<Course.finish+400;X+=Jitter(4,12))
     {
         if(Course.covered(X)) continue;
         double Y=Jitter(-35,40);
@@ -634,7 +634,7 @@ void AGaleMode::BuildCoast()
         if(!Garden.trunks.indices.empty()) Model(Garden.trunks,false,Bark);
         if(!Garden.fronds.indices.empty()) Model(Garden.fronds,false,Leaves);
     };
-    {
+    if(!MeadowBackdrop){
         Art::Garden Vista(26,Climate);
         if(Course.forest())
         {
@@ -649,7 +649,7 @@ void AGaleMode::BuildCoast()
         }
         DressCoast(Vista);
     }
-    {
+    if(!MeadowBackdrop){
         Art::Garden Sea(606);
         Sea.water(Course);
         auto* WaterMesh=Model(Sea.m,true);
@@ -659,6 +659,17 @@ void AGaleMode::BuildCoast()
     {
         Art::Garden Track(377);
         Track.track(Course);
+        if(Course.meadow()){
+            for(const auto& bank:Course.decks){
+                if(!bank.block() || bank.type==31 || std::abs(bank.b-bank.a)>bank.right-bank.left)continue;
+                double slope=(bank.b-bank.a)/(bank.right-bank.left);
+                for(double at=std::ceil(bank.left/4)*4;at+2<bank.right;at+=4)
+                    Track.springVerge({at,-29,bank.height(at,0,0)},slope);
+                for(double at=std::ceil(bank.left/14)*14;at<bank.right;at+=14)
+                    if(Track.randIn(0,1)<.55)
+                        Track.springFlowers({at,26,bank.height(at,0,0)-2},Track.randIn(.53,1.1));
+            }
+        }
         Model(Track.m);
     }
     const TCHAR* GroundAssets[]={TEXT("M_SpringTurf"),TEXT("M_RainTurf"),TEXT("M_AmberTrail"),TEXT("M_snow_02")};
@@ -668,7 +679,7 @@ void AGaleMode::BuildCoast()
     if(Climate==3) Cliff=Mountain;
     auto* Ash=Course.forest() ? LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/CoastArt/M_brown_mud_leaves_01.M_brown_mud_leaves_01")) : nullptr;
     // Batch the coastline in 20.48 m chunks for independent view culling.
-    for(int I=-512;I<Course.finish+400;I+=512)
+    for(int I=-512;!Course.blocks && I<Course.finish+400;I+=512)
     {
         Art::Garden Part(unsigned(I+555),Climate);
         Part.coast(Course,I,I+512);
@@ -683,9 +694,9 @@ void AGaleMode::BuildCoast()
     }
     auto Blades=Art::rotor();
     Art::Mesh Poles;
-    for(int I=-1;!Course.forest() && I<Course.finish/1180+1;++I)
+    for(int I=-1;!Course.meadow() && !Course.forest() && I<Course.finish/1180+1;++I)
     {
-        double X=1180*I+237,Z=Course.ground(X)+318;
+        double X=1180*I+237,Z=(Course.blocks?Course.spawn.z:Course.ground(X))+318;
         Poles.tube({X,948,-480},{X,948,Z},23,10,Art::ivory);
         auto* Fan=Model(Blades);
         Fan->SetRelativeLocation(At(X,Z,-918));
@@ -693,7 +704,7 @@ void AGaleMode::BuildCoast()
     }
     if(!Poles.indices.empty()) Model(Poles);
     auto Tuft=Art::grass();
-    for(int I=0;I<(Course.forest() || Climate>=2 ? 0 : 28);++I)
+    for(int I=0;I<(Course.meadow() || Course.blocks || Course.forest() || Climate>=2 ? 0 : 28);++I)
     {
         auto* Plant=Model(Tuft);
         Plant->SetCastShadow(false);
@@ -1035,7 +1046,7 @@ void AGaleMode::Tick(float Seconds)
     Debt+=std::min(double(Seconds),.25)*60;
     while(Debt>=1 && !Run.won)
     {
-        Previous=At(Run.x,Run.z);
+        Previous=At(Run.x,Run.z,Run.treeDepth());
         PreviousAngle=Run.tilt;
         PreviousSpin=Run.rotation;
         Run.step({int(Right)-int(Left),Down,Jump,Pending});
@@ -1064,6 +1075,10 @@ void AGaleMode::Present(float Seconds)
 
     double Pitch=FMath::RadiansToDegrees(Tilt);
     V Axis=At(-std::sin(Tilt),std::cos(Tilt));
+    if(Run.corkIndex>=0){
+        double angle=Course.corks[Run.corkIndex].phaseAt(Run.x);
+        Axis=At(0,std::cos(angle),-std::sin(angle));
+    }
     V Center=Position+Axis*17;
     bool Curl=Run.rolling || Run.attack || Run.charge>0;
     bool Visible=!Run.shield || Run.ticks%8<5;
@@ -1149,6 +1164,21 @@ void AGaleMode::Present(float Seconds)
     ShowMotes(T);
     // Follow the player through the arc without locking onto its centre.
     V Target=Position+At(Run.loop>=0 ? 0 : Run.vx*10,123,460+std::abs(Run.vx)*6);
+    float Lens=67;
+    bool fixedView=Course.cameraMode && Run.passageIndex<0 && Run.chuteIndex<0 && !Run.arenaTime;
+    if(fixedView){
+        // Keep the vertical span constant across window sizes. The focal
+        // distance stays fixed so the foreground doesn't clip into the lens.
+        int32 width=0,height=0;
+        if(auto* controller=GetWorld()->GetFirstPlayerController())controller->GetViewportSize(width,height);
+        double aspect=height>0 && width>0?double(width)/height:16./9;
+        double span=Course.cameraMode==1?224.:Course.cameraMode==2?240.:272.;
+        Lens=float(FMath::RadiansToDegrees(2.*std::atan(span*aspect/(2.*465.))));
+        Target=Position+At(Run.loop>=0?0:Run.vx*8,76+std::clamp(Run.vz*3.,-28.,30.),460);
+        if(Run.corkIndex>=0)Target.Y=460*Unit;
+    }
+    auto* lensCamera=Camera->GetCameraComponent();
+    lensCamera->SetFieldOfView(Seconds?FMath::FInterpTo(lensCamera->FieldOfView,Lens,Seconds,7.f):Lens);
     if(Run.passageIndex>=0)
     {
         auto& Path=Course.passages[Run.passageIndex];
@@ -1157,7 +1187,7 @@ void AGaleMode::Present(float Seconds)
     }
     if(Course.jungle && Run.arenaTime && Run.defeat<100)
         Target=At(Run.arenaCenter(),Course.ground(Run.arenaCenter())+155,498);
-    if(Run.launchTime>0)
+    if(Run.launchTime>0 && !fixedView)
         Target=Position+At(50,123+Run.vz*6,535);
     if(Run.chuteIndex>=0)
     {
@@ -1180,7 +1210,7 @@ void AGaleHUD::DrawHUD()
 {
     Super::DrawHUD();
     auto* Mode=GetWorld()->GetAuthGameMode<AGaleMode>();
-    if(!Mode || Mode->Frozen || !Canvas) return;
+    if(!Mode || !Canvas || (Mode->Frozen && !FParse::Param(FCommandLine::Get(),TEXT("GaleHUD")))) return;
     auto& Race=Mode->Run;
     float W=Canvas->ClipX,H=Canvas->ClipY,S=FMath::Min(W/1280.f,H/720.f);
     if(S<=0) return;
@@ -1199,15 +1229,45 @@ void AGaleHUD::DrawHUD()
         Label(Mode->Message,Mid,H/S-87,.85f,Cyan,true);
         if(Race.map.profile.empty()) return;
     }
-    DrawRect(Panel,26*S,24*S,448*S,89*S);
-    DrawRect(Amber,26*S,24*S,5*S,89*S);
-    Label(FString(TEXT("GALE    /    "))+FString(UTF8_TO_TCHAR(Race.map.name.c_str())).ToUpper(),46,35,.76f,Cyan);
-    Label(FString::Printf(TEXT("%06d    %02d:%02d    RINGS %03d    x%d"),
-        Race.score,Race.ticks/3600,Race.ticks/60%60,Race.rings,Race.lives),46,69,.9f,Amber);
-    DrawRect(Panel,W-252*S,24*S,226*S,62*S);
+    const FLinearColor White(.96f,.98f,1),Ink(.008f,.016f,.044f),Blue(.015f,.075f,.22f);
+    float pulse=Race.rings?0.f:.5f+.5f*FMath::Cos(Race.ticks*.14f);
+    FLinearColor ringPanel=FMath::Lerp(Blue,FLinearColor(.62f,.008f,.019f),pulse);
+    auto rect=[&](float x,float y,float w,float h,FLinearColor color){
+        DrawRect(color,x*S,y*S,w*S,h*S);
+    };
+    // Crisp numeric displays at any viewport scale.
+    auto digits=[&](const FString& value,float left,float top,float size,FLinearColor tint){
+        static const int masks[]={63,6,91,79,102,109,125,7,127,111};
+        static const float segments[][4]={{1,0,14,3},{13,1,3,12},{13,14,3,12},{1,24,14,3},{0,14,3,12},{0,1,3,12},{1,12,14,3}};
+        for(int i=0;i<value.Len();++i){
+            if(value[i]==':'){
+                for(float y:{7.f,17.f})rect(left,top+y*size,3*size,3*size,tint);
+                left+=7*size;continue;
+            }
+            int digit=value[i]-'0';
+            if(digit<0 || digit>9)continue;
+            for(int j=0;j<7;++j)if(masks[digit]&(1<<j)){
+                const auto& seg=segments[j];
+                rect(left+seg[0]*size,top+seg[1]*size,seg[2]*size,seg[3]*size,tint);
+            }
+            left+=20*size;
+        }
+    };
+    rect(24,22,288,68,Ink);
+    rect(24,22,124,68,ringPanel);
+    rect(24,22,124,4,Race.rings?Amber:White);
+    rect(148,22,164,4,Cyan);
+    Label(TEXT("RINGS"),86,28,1.08f,Race.rings?Amber:White,true);
+    Label(TEXT("TIME"),230,28,1.08f,Cyan,true);
+    digits(FString::Printf(TEXT("%03d"),Race.rings),Race.rings>999?41:53,49,1.15f,White);
+    digits(FString::Printf(TEXT("%02d:%02d"),Race.ticks/3600,Race.ticks/60%60),182,49,1.15f,White);
+    rect(24,90,234,30,Panel);
+    Label(FString::Printf(TEXT("SCORE  %06d"),Race.score),36,95,1.05f,White);
+    Label(FString::Printf(TEXT("LIVES  %d"),Race.lives),177,95,1.05f,Amber);
+    rect(W/S-243,22,219,34,Panel);
     Label(FString::Printf(TEXT("%03d KM/H    %d/%d LOOPS"),
         int32(FMath::RoundToInt(std::hypot(Race.vx,Race.vz)*8.64)),Race.completed,int(Race.map.loops.size())),
-        W/S-139,39,.73f,Cyan,true);
+        W/S-134,29,.97f,Cyan,true);
     DrawRect(Panel,W*.15f,H-28*S,W*.7f,5*S);
     DrawRect(Cyan,W*.15f,H-28*S,W*.7f*float(std::max(0.,Race.x/Race.map.finish)),5*S);
     for(auto L:Race.map.loops)
@@ -1216,7 +1276,10 @@ void AGaleHUD::DrawHUD()
     {
         for(double seam:{Race.map.beacon,Race.map.second})
             DrawRect(Amber,W*(.15f+.7f*float(seam/Race.map.finish))-2*S,H-34*S,4*S,17*S);
-        if(Race.map.workshop) Label(TEXT("STUDIO   /   6 RELOAD"),Mid,36,.94f,Amber,true);
+        if(Race.map.workshop){
+            rect(Mid-72,22,144,30,Panel);
+            Label(TEXT("STUDIO   /   6 RELOAD"),Mid,28,.94f,Amber,true);
+        }
         else if(Race.map.jungle) Label(Race.x>=Race.map.second ? TEXT("ACT 2 / 2") : TEXT("ACT 1 / 2"),Mid,36,.94f,Amber,true);
         else Label(FString::Printf(TEXT("ACT %d / 3"),Race.x>=Race.map.second?3:Race.x>=Race.map.beacon?2:1),Mid,36,.94f,Amber,true);
         if(Race.arenaTime && Race.health)

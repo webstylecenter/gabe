@@ -37,6 +37,8 @@ private:
     UPROPERTY() TObjectPtr<class UExponentialHeightFogComponent> Mist;
     UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> Squall;
     UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> Clouds;
+    UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> MeadowSky;
+    UPROPERTY() TObjectPtr<UProceduralMeshComponent> MeadowBackdrop;
     UPROPERTY() TObjectPtr<UProceduralMeshComponent> Bolt;
     bool Flashes=true;
     int32 Climate=0;

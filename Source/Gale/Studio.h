@@ -456,6 +456,56 @@ struct Garden
         }
     }
 
+    // Short, wind-combed blades along the viewer-facing turf edge.
+    void springVerge(Vec base,double slope){
+        for(int i=0;i<10;++i){
+            double offset=randIn(0,4);
+            Vec foot=base+Vec{offset,randIn(-2,3),slope*offset-1.6};
+            double h=randIn(3,9)*(.84+.26*std::sin(foot.x*.119));
+            Vec tip=foot+Vec{randIn(-2.2,3.8)+h*.17,randIn(-1,1),h};
+            Vec width=right*randIn(.3,.96);
+            Vec bend=(foot+tip)*.5+up*.9;
+            Paint color=Paint{0x86c632,.9,0,.045}.tint(randIn(.57,1.14));
+            m.quad(foot-width,foot+width,bend+width*.62,bend-width*.62,color);
+            m.quad(bend-width*.62,bend+width*.62,tip,tip,color.tint(1.13));
+        }
+    }
+
+    // Small groups break up the grass line without obscuring collectibles.
+    void springFlowers(Vec root,double scale){
+        constexpr Paint leaves[]={{0x3e9b38},{0x8fcb32},{0x69ae32},{0x2d792f}};
+        constexpr Paint petals[]={{0xfffcde,.8,0,.22},{0xffc510,.72,0,.21},
+            {0xff825e,.8,0,.15},{0xb897ff,.8,0,.2},{0xffeff8,.8,0,.22}};
+        Paint petal=petals[engine()%5];
+        for(int i=0;i<19;++i){
+            Vec p=root+Vec{randIn(-8,8),randIn(-4,4),0}*scale;
+            Vec d=radial(randIn(0,tau));
+            Vec tip=p+(d*randIn(2,7)+up*randIn(4,13))*scale;
+            Vec middle=(p+tip)*.5+up*(2*scale);
+            Vec side=d.cross(up)*randIn(.4,1.3)*scale;
+            m.quad(p,middle+side,tip,middle-side,leaves[engine()%4]);
+        }
+        int count=2+engine()%4;
+        for(int i=0;i<count;++i){
+            double h=randIn(10,23)*scale;
+            Vec p=root+Vec{randIn(-7,7),randIn(-3,3),0}*scale;
+            Vec top=p+Vec{randIn(-4,4)*scale,0,h};
+            m.quad(p-right*.34,p+right*.34,top+right*.23,top-right*.23,leaves[0]);
+            double a=randIn(-.65,.65);
+            Vec across=right*std::cos(a)+front*std::sin(a);
+            Vec vertical=up*.89-front*.45;
+            double size=randIn(1.7,3.8)*scale;
+            for(int j=0;j<7;++j){
+                double t=tau*j/7+a;
+                Vec d=across*std::cos(t)+vertical*std::sin(t);
+                Vec side=(across*std::sin(t)-vertical*std::cos(t))*(size*.275);
+                Vec mid=top+d*(size*.63);
+                m.quad(top,mid+side,top+d*size+front*(size*.17),mid-side,petal);
+            }
+            m.oval(top+front*.45,{size*.32,size*.25,size*.32},Paint{0xffae0b,.7,0,.18},6,3);
+        }
+    }
+
     void bloom(Vec p,double h)
     {
         for(int j=0;j<8;++j)
@@ -520,6 +570,13 @@ struct Garden
             bool cave=false;
             for(auto g:map.grottoes) if(x>=g.left-48 && x<=g.right+48) cave=true;
             if(cave) continue;
+            if(map.meadow()){
+                if(std::abs(a-b)<5) springVerge({double(x),-43,a},(b-a)/4);
+                if(x%12==0 && randIn(0,1)<.68+.21*std::sin(x*.037)){
+                    springFlowers({double(x),randIn(25,41),a-2},randIn(.55,1.16));
+                }
+                continue;
+            }
             if(season<2 && x%112==0 && std::abs(x)>48 && randIn(0,1)<.46)
             {
                 double offset=randIn(-23,23);
@@ -559,12 +616,12 @@ struct Garden
         }
     }
 
-    void circuit(Vec p,double r,bool capped=false)
+    void circuit(Vec p,double r,bool capped=false,bool bare=false)
     {
         // Recess both lower ends behind the main lane to keep its crossing readable.
         p=p+up*r;
         auto at=[&](double angle,double offset,double y){
-            double fade=std::max(0.,1.-(1-std::cos(angle))*1.6);
+            double fade=bare?0.:std::max(0.,1.-(1-std::cos(angle))*1.6);
             return p+spoke(angle)*(r+offset)+Vec{0,y+56*fade,0};
         };
         for(int i=0;i<120;++i)
@@ -584,13 +641,14 @@ struct Garden
                 m.beam(at(a,4,d),at(b,4,d),2,3,carbon);
                 m.beam(at(a,4,d-1.1),at(b,4,d-1.1),.6,1.36,mint);
             }
-            if(i%5==0)
+            if(!bare && i%5==0)
             {
                 Vec v=spoke(a);
                 m.block(at(a,18,6),v*4,v.cross(front)*6,front*21,carbon);
                 m.oval(at(a,17,-16),{1.8,1,1.8},ivory,6,4);
             }
         }
+        if(bare)return;
         for(int sign:{-1,1})
         {
             Vec foot=p+right*(sign*(r+58))-up*r-front*18;
@@ -604,7 +662,23 @@ struct Garden
 
     void track(const Course& map)
     {
-        for(auto l:map.loops) circuit({l.x,0,map.loopBase(l)},l.radius,map.hill());
+        for(const auto& l:map.loops){
+            bool bare=map.workshop&&!map.jungle;
+            circuit({l.x,0,map.loopBase(l)},l.radius,map.hill()&&!bare,bare);
+            for(int j=0;j<l.count;++j)for(bool exit:{false,true}){
+                const auto& route=l.routes[j];
+                double length=exit?route.runout:route.approach;
+                if(length<.01)continue;
+                auto a=l.lead(route,exit,0),b=l.lead(route,exit,length);
+                Vec u{a.x,0,a.z},v{b.x,0,b.z};
+                double angle=exit?route.finish:route.start;
+                Vec base=spoke(angle)*8;
+                if((exit?1:-1)*route.direction<0)std::swap(u,v);
+                m.quad(u+front*13,v+front*13,v-front*25,u-front*25,carbon);
+                m.quad(u+base+front*13,v+base+front*13,v+front*13,u+front*13,copper);
+                m.beam(u+front*14,v+front*14,1,1,mint);
+            }
+        }
         for(auto s:map.shelves)
         {
             double w=s.right-s.left;

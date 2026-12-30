@@ -4,11 +4,41 @@ function segment(o,q){
  const w=q?q.x-o.x:o.w,h=q?q.y-o.y:o.h||0,bend=o.bend||0;
  if(q&&o.samples&&!bend&&JSON.stringify(o.original)===JSON.stringify([[o.x,o.y],[q.x,q.y]]))
   return [[o.x,o.y],...o.samples,[q.x,q.y]];
+ // A legacy height profile must stay single-valued. Limit a sloped
+ // fillet to a horizontal or vertical tangent, without introducing a pit.
+ if(q&&o.t==='ground'&&bend&&w>0&&h){
+  const angle=Math.atan2(Math.abs(h),w),len=Math.hypot(w,h);
+  const limit=len*.5*Math.tan(Math.min(angle,Math.PI/2-angle)*.5);
+  // Beyond a circular tangent, tighten the corner as a superellipse.
+  // Sampling in angle preserves the vertical end without folding back in X.
+  if(Math.abs(bend)>limit && Math.abs(h)>=w*.75){
+   const power=Math.max(.35,1.7/(1+(Math.abs(bend)-limit)/Math.min(w,Math.abs(h))*3));
+   const reverse=bend*h>0;
+   return Array.from({length:65},(_,i)=>{
+    if(!i)return [o.x,o.y];if(i===64)return [q.x,q.y];
+    const t=(reverse?64-i:i)*Math.PI/128;
+    const u=Math.sin(t)**power,v=1-Math.cos(t)**power;
+    return [o.x+w*(reverse?1-u:u),o.y+h*(reverse?1-v:v)]
+   })
+  }
+  const sag=Math.sign(bend)*Math.min(limit,Math.abs(bend));
+  const count=Math.max(8,Math.min(6000,Math.ceil(len/3)));
+  return Array.from({length:count+1},(_,i)=>i===count?[q.x,q.y]:arcPoint([o.x,o.y,sag],[q.x,q.y],i/count))
+ }
  const n=bend?Math.max(4,Math.min(6000,Math.ceil(w/6))):1;
  return Array.from({length:n+1},(_,i)=>[o.x+w*i/n,o.y+h*i/n+4*bend*(i/n)*(1-i/n)]);
 }
 // Paths retain drawing order. Each node stores the signed normal offset of
 // the edge leading to its successor. Split at every turn in X for the engine.
+function isBlock(o){return !!o?.nodes&&['platform','wall','solid'].includes(o.t)}
+function arcPoint(a,b,t){
+ const [x,y,s=0]=a,dx=b[0]-x,dy=b[1]-y,len=Math.hypot(dx,dy);
+ if(!s||!len)return [x+t*dx,y+t*dy];
+ const half=len*.5,offset=(s*s-half*half)/(2*s),angle=-4*Math.atan(s/half)*t;
+ const u=half*(1-Math.cos(angle))+offset*Math.sin(angle);
+ const v=offset*(1-Math.cos(angle))-half*Math.sin(angle);
+ return [x+(dx*u-dy*v)/len,y+(dy*u+dx*v)/len]
+}
 function outline(o,cap=false){
  const ps=o.nodes,points=[];
  for(let i=0;i<ps.length;i++){
@@ -16,6 +46,14 @@ function outline(o,cap=false){
   points.push([o.x+x,o.y+y]);
   if(!bend||(!o.closed&&i===ps.length-1))continue;
   const dx=next[0]-x,dy=next[1]-y,len=Math.hypot(dx,dy);
+  if(isBlock(o)){
+   const n=2*Math.min(128,Math.max(3,Math.ceil((len+Math.abs(bend)*3)/10)));
+   for(let j=1;j<n;j++){
+    const [u,v]=arcPoint(ps[i],next,j/n);
+    points.push([o.x+u,o.y+v])
+   }
+   continue
+  }
   const n=Math.min(128,Math.ceil(len/6));
   for(let j=1;j<n;j++){
    const u=j/n,d=bend*4*u*(1-u)/len;
@@ -52,6 +90,20 @@ function carve(o,emit){
  }
  if(!count)throw Error('Contour has no interior. Add a turn or close a wider shape.')
 }
+function blockLevels(o,x){
+ const levels=[];
+ carve(o,(_,left,base,w,rise,h,end)=>{
+  if(x>=left-1e-6&&x<=left+w+1e-6)levels.push(base+h+(rise+end-h)*(x-left)/w)
+ });
+ return levels
+}
+function startPoint(m){
+ const o=m.items.find(q=>q.startBlock);
+ if(!o)return null;
+ const xs=outline(o).map(q=>q[0]),l=Math.min(...xs),r=Math.max(...xs);
+ const x=o.spawnOffset==null?l+(r-l)*.25:Math.min(r,Math.max(l,o.x+o.spawnOffset));
+ return [x,Math.max(...blockLevels(o,x))]
+}
 // Sample the same straight segments as the exported collision surfaces.
 function supportLevels(model,x){
  const levels=[];
@@ -69,6 +121,10 @@ function supportLevels(model,x){
   else add(null,ground[k-1],ground[k])
  }
  for(const p of model.items){
+  if(isBlock(p)){
+   try{for(const y of blockLevels(p,x))if(!levels.some(l=>l.o===p&&Math.abs(l.y-y)<.01))levels.push({o:p,y})}catch{}
+   continue
+  }
   if(x<p.x||x>p.x+p.w)continue;
   if(['wall','platform','solid','ramp','bridge','cave'].includes(p.t))add(p,p)
  }
@@ -96,35 +152,71 @@ function courseExtent(m){
  if(m.island||!m.freeEnd)return m.finish;
  let end=1024;
  for(const o of m.items){
-  if(o.t==='contour'){for(const [x] of outline(o))end=Math.max(end,x+384)}
+  if(o.nodes){for(const [x] of outline(o))end=Math.max(end,x+384)}
   else end=Math.max(end,o.x+(o.t==='ground'?0:(o.w||0)+384))
  }
  return Math.min(48000,Math.ceil(end/64)*64)
 }
 
+// Entry and exit are offsets from the bottom of the loop. Each straight
+// lead meets the running circle at a tangent in the chosen travel direction.
+function loopRoutes(o){
+ const r=o.w;
+ return o.routes??[{ix:-r,iy:0,ox:r,oy:0,dir:1},{ix:r,iy:0,ox:-r,oy:0,dir:-1}]
+}
+function loopLead(o,route,exit){
+ const r=o.w,dx=exit?route.ox:route.ix,dy=(exit?route.oy:route.iy)-r;
+ const dist=Math.max(r,Math.hypot(dx,dy)),bearing=Math.atan2(dx,-dy);
+ const angle=bearing+(exit?-1:1)*route.dir*Math.acos(r/dist);
+ return {angle,length:Math.sqrt(Math.max(0,dist*dist-r*r)),
+  end:[o.x+dist*Math.sin(bearing),o.y+r-dist*Math.cos(bearing)],
+  join:[o.x+r*Math.sin(angle),o.y+r-r*Math.cos(angle)]}
+}
 function compile(m){
  m={...m,finish:courseExtent(m)};
  const goals=m.items.filter(o=>o.t==='pole'||o.t==='boss');
  if(goals.length>1)throw Error('Use a single finish pole or boss');
  let strips=0;
  const rows=[], pts=m.items.filter(o=>o.t==='ground').sort((a,b)=>a.x-b.x);
- if(!(m.finish>=512&&m.finish<=48000)||pts.length<2)throw Error('Use at least two ground nodes and a length of 512–48000.');
+ if(!(m.finish>=512&&m.finish<=48000)||(!m.blocks&&pts.length<2))throw Error('Use at least two ground nodes and a length of 512–48000.');
  const line=(t,...v)=>{
   while(v.length<8)v.push(0);
   if(!v.every(n=>Number.isFinite(n)&&Math.abs(n)<=60000)||Math.abs(v[1])>2400||Math.abs(v[3])>3200)throw Error('Invalid position for '+t);
   rows.push(t+' '+v.join(' '));
  };
  const need=(o,ok,msg)=>{if(!ok)throw Error(msg+' (x '+o.x+')')};
+ if(m.blocks){
+  if(pts.length||m.island)throw Error('Block courses cannot contain legacy ground nodes');
+  line('blocks',0,0);
+  if(!m.items.some(o=>o.t==='start')){
+   const spawn=startPoint(m);
+   if(!spawn||!Number.isFinite(spawn[1]))throw Error('Set a start block or test spawn');
+   if(spawn[1]<=m.deathY)throw Error('Move the start above the death line');
+   line('start',...spawn)
+  }
+ }
+ if(![0,1,2,3].includes(m.camera??2))throw Error('Unknown camera');
+ line('camera',m.camera??2,0);
+ if(m.deathY!=null)line('death',0,m.deathY);
  pts.forEach((p,i)=>{
   line('ground',p.x,p.y);
   const q=pts[i+1];if(!q)return;
   if(p.x===q.x)return;
-  segment(p,q).slice(1,-1).forEach(([x,y])=>line('ground',x,y));
+  const curve=segment(p,q);
+  curve.slice(1,-1).forEach(([x,y])=>line('ground',x,y));
+  if(p.bend&&p.y!==q.y){
+   const left=curve[1],right=curve.at(-2);
+   const exit=Math.atan2(q.y-right[1],q.x-right[0]);
+   const reverse=Math.atan2(p.y-left[1],left[0]-p.x);
+   line('fillet',p.x,p.y,q.x-p.x,q.y-p.y,
+    pts[i+2]?.x===q.x||pts[i+2]?.y<=q.y+2?Math.max(0,exit):0,
+    pts[i-1]?.x===p.x||pts[i-1]?.y<=p.y+2?Math.max(0,reverse):0);
+  }
  });
  let decks=0,parts=0;
  const limits={pool:128,cave:256,mega:31,bot:512,fall:96,tube:90,tv:1024,loop:160};
  if(m.environment){
-  if(![1,2].includes(m.environment))throw Error('Unknown environment');
+  if(![1,2,3].includes(m.environment))throw Error('Unknown environment');
   line('environment',m.environment,0)
  }
  if(m.freeEnd&&!m.island&&!goals.length)line('free');
@@ -133,9 +225,26 @@ function compile(m){
   const {t,x,y,w=0,h=0,a=0,b=0,c=0,d=0,depth=48}=o;
   if(Object.hasOwn(limits,t))need(o,--limits[t]>=0,'Too many objects of type '+t);
   if(['ground','note'].includes(t))continue;
+  if(isBlock(o)){
+   need(o,o.closed,'Close the block');
+   carve(o,(_,l,base,width,rise,left,right)=>{
+    if(++strips>10000)throw Error('Too many curved segments');
+    line('block',l,base+left,width,rise+right-left,left,right,{wall:30,platform:31,solid:32}[t])
+   });
+   continue
+  }
+  if(t==='cork'){
+   need(o,w>=128&&w<=2048&&h>=32&&h<=320,'Check corkscrew width and height');
+   line(t,x,y,w,h);continue
+  }
+  if(t==='kill'){need(o,w>0&&depth>0,'Check death block dimensions');line('kill',x,y,w,depth);continue}
   if(t==='contour'){carve(o,(...row)=>{if(++strips>2048)throw Error('Too many contour segments');line(...row)});continue}
   if(t==='pole'||t==='boss'){need(o,x>=0&&x<=m.finish,'Goal outside level');line(t,x,y,0,0,t==='boss'?a:0,t==='boss'?b:0);continue}
-  if(t==='ceilingSpike'){line(t,x,y);continue}
+  if(t==='ceilingSpike'||t==='spike'){
+   need(o,(!w||w>=4&&w<=4096)&&(!h||h>=4&&h<=2400),'Check spike dimensions');
+   line(t,x,y,w||46,h||32);continue
+  }
+  if(t==='bot'&&a===2&&h)need(o,h>=1&&h<=2400,'Check jump height');
   if(t==='pool'||t==='logs'){
    need(o,h<=-16&&h>=-3200&&w>=16&&w<=4096,'Check width and drop');
    if(t==='pool')line(t,x,y,w,h);
@@ -147,7 +256,7 @@ function compile(m){
    continue
   }
   if(t==='spring'){line(t,x,y,0,0,a,o.angle||0);continue}
-  if(['path','start','ring','post','spike','mega','switch','swing','tv','spring','bot'].includes(t)){
+  if(['path','start','ring','post','mega','switch','swing','tv','spring','bot'].includes(t)){
    if(t==='bot')need(o,a>=0&&a<=8&&b>=0&&b<=4&&c>=0&&c<=16&&w>=0&&w<=4096,'Check enemy settings');
    line(t,x,y,w,h,a,b,c,d);continue;
   }
@@ -161,11 +270,23 @@ function compile(m){
    line('decor',x,y,w,h,['cliff','bush','tree'].indexOf(t),o.layer,t==='tree'&&o.id&&m.items.some(q=>q.treeId===o.id)?1:0);continue
   }
   if(t==='ramp'){need(o,w>=16&&h>=0&&a>=1&&a<=20&&depth<=512,'Ramp must rise to the right');line(t,x,y,w,h,a,depth,o.bend||0);continue}
-  if(t==='loop')need(o,w>=40&&w<=256,'Radius must be 40–256');
+  if(t==='loop'){
+   need(o,w>=40&&w<=256,'Radius must be 40–256');
+   line(t,x,y,w,h,a,b);
+   if(!m.island && o.routes){
+    need(o,[1,2].includes(o.routes.length),'Choose one or two routes');
+    for(const route of o.routes){
+     need(o,[1,-1].includes(route.dir),'Choose a loop direction');
+     const start=loopLead(o,route,false),end=loopLead(o,route,true);
+     line('lead',x,y,start.angle,end.angle,start.length,end.length,route.dir)
+    }
+   }
+   continue
+  }
   if(t==='tube')need(o,w>=96&&Math.abs(a)<=180&&b>=0&&b<=8,'Check tunnel length, amplitude and waves');
   if(t==='move')need(o,b>=30&&b<=3600&&Math.abs(a)<=2400,'Check travel time and distance');
   if(t==='fall')need(o,w<=1024,'Waterfall too wide');
-  if(['vine','fall','loop','tube','move'].includes(t)){line(t,x,y,w,h,a,b);continue}
+  if(['vine','fall','tube','move'].includes(t)){line(t,x,y,w,h,a,b);continue}
   const k=({platform:11,solid:25,wall:0,bridge:1,rope:21,crumble:28,gate:26,brick:9,rock:18,drum:8,flip:23,mist:24,lift:16,deck:a})[t];
   need(o,Number.isInteger(k),'Unknown object');
   if([1,21,28].includes(k))need(o,w>=16&&w%16===0,'Use multiples of 16 for bridges and cliffs');

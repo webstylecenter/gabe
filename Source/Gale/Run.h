@@ -70,7 +70,7 @@ struct Run
     void damage()
     {
         if(invincible) return;
-        wallRun=0;swing=passageIndex=vineIndex=-1; element=0; airSkill=false;
+        corkIndex=-1;wallRun=0;swing=passageIndex=vineIndex=-1; element=0; airSkill=false;
         events.push_back({Cue::Hit,center()});
         if(barrier) {barrier=false;shield=120;stun=25;grounded=attack=rolling=false;support=loop=-1;vx=vx<0?2:-2;vz=4;return;}
         support=chuteIndex=-1;
@@ -80,13 +80,13 @@ struct Run
         {
             if(--lives==0) { restart(); return; }
             pitCleared=false;chase=map.jungle && respawn>map.runway()?1800:0;raidTime=raidHits=raidDelay=0;
-            x=respawn ? respawn : checkpoint ? map.beacon : 0;
+            x=respawn || map.testStart ? respawn : checkpoint ? map.beacon : 0;
             std::fill(taken.begin(),taken.end(),0);
             std::fill(trigger.begin(),trigger.end(),-1);
             std::fill(bump.begin(),bump.end(),-1);
             arenaTime=hitDelay=defeat=shoes=0;bossX=96;
             health=8;
-            z=respawn ? respawnZ : map.ground(x);
+            z=respawn || map.testStart ? respawnZ : map.ground(x);
             vx=vz=charge=tilt=0;
             grounded=true;
             rolling=attack=false;
@@ -129,10 +129,52 @@ struct Run
         if(impulse>0) events.push_back({Cue::Jump,p});
     }
 
+    Loop::Route activeLead{};
+    double routeDistance=0;
+    void followLoop(const Loop& ring){
+        const auto& route=activeLead;
+        double arcLength=ring.radius*route.sweep();
+        double distance=routeDistance-route.approach;
+        Point foot;
+        if(distance<0){
+            tilt=route.start;foot=ring.lead(route,false,-distance);
+        }else if(distance<arcLength){
+            tilt=route.start+route.direction*distance/ring.radius;
+            foot=map.arc(ring,tilt);
+        }else{
+            tilt=route.finish;foot=ring.lead(route,true,std::min(distance-arcLength,route.runout));
+        }
+        x=foot.x;z=foot.z;
+        if(distance>=arcLength+route.runout){
+            if(!cleared[loop]){cleared[loop]=1;++completed;events.push_back({Cue::Lap,{x,z+18}});}
+            loop=-1;cooldown=10;grounded=false;
+            // Attach to a matching surface before its leading edge can
+            // catch the runner on the frame after leaving the lead.
+            if(std::abs(std::cos(tilt))>.5){
+                for(size_t j=0;j<map.decks.size();++j){
+                    const auto& deck=map.decks[j];
+                    if(!deck.terrain() || x<deck.left || x>deck.right)continue;
+                    double height=deckTop(j,x);
+                    double slope=std::atan2(deck.b-deck.a,deck.right-deck.left);
+                    if(std::abs(height-z)>4 || std::cos(slope-tilt)<.8)continue;
+                    grounded=true;support=int(j);z=height;tilt=slope;vz=0;grace=0;return;
+                }
+            }
+            vz=vx*std::sin(tilt);vx*=std::cos(tilt);
+            if(std::abs(vz)<.001){vz=0;grounded=true;}
+            tilt=0;grace=0;
+        }
+    }
+
     void onLoop(Input in)
     {
         auto l=map.loops[loop];
         if(buffer) { detach(6.5); return; }
+        if(l.count){
+            double speed=std::max(4.,std::abs(vx)-entry*.21875*std::sin(tilt)-.009);
+            vx=entry*speed;routeDistance+=speed;rotation+=vx*3.4;
+            followLoop(l);return;
+        }
         // Two half-steps reduce energy drift at high speed. Negative normal force means separation.
         for(int step=0;step<2;++step)
         {
@@ -294,7 +336,21 @@ struct Run
         if(cooldown) --cooldown;
         if(stun) { --stun; in={}; }
         bool wet=submerged();
+        const double fromX=x,fromZ=z;
         move(in);
+        bool fatal=z<=map.deathY;
+        for(auto box:map.hazards){
+            double first=0,last=1;
+            auto sweep=[&](double startAt,double distance,double lo,double hi){
+                if(!distance)return startAt>=lo && startAt<=hi;
+                double a=(lo-startAt)/distance,b=(hi-startAt)/distance;
+                first=std::max(first,std::min(a,b));last=std::min(last,std::max(a,b));
+                return first<=last;
+            };
+            if(sweep(fromX,x-fromX,box.left-8,box.right+8) &&
+               sweep(fromZ,z-fromZ,box.bottom-(rolling||attack?28:38),box.top)){fatal=true;break;}
+        }
+        if(fatal){rings=invincible=0;barrier=false;damage();return;}
         if((map.jungle || !map.pools.empty()) && passageIndex<0 && wet!=submerged() && waterAt(x)>-9999)
             events.push_back({Cue::Splash,{x,waterAt(x)}});
         Point p=center();
