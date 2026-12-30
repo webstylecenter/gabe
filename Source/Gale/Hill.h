@@ -104,6 +104,105 @@ inline Mesh machine(Kind kind)
     }
     return m;
 }
+// Armoured jungle robots use the same wheel, claw and wing hinges as the coast.
+inline Mesh jungleRobot(Kind kind)
+{
+    Mesh m;
+    constexpr Paint violet{0x52339a,.3,.45}, blue{0x1678d9,.25,.5};
+    if(kind==Kind::Bloom)
+    {
+        m.tube({0,0,-18},{0,0,9},6,4,jade);
+        for(double s:{-1.,1.})
+        {
+            m.tube({0,0,-12},{19*s,0,-4},6,.4,leaf);
+            m.oval({6*s,0,8},{8,10,9},ruby);
+            m.tube({6*s,0,10},{12*s,0,20},5,.6,coral);
+        }
+        m.oval({0,-9,10},{8,3,5},carbon);
+        m.oval({0,-12,10},{4,2,3},core);
+        return m;
+    }
+    if(kind==Kind::Monkey)
+    {
+        Vec last{7,0,-6};
+        for(int j=0;j<=16;++j)
+        {
+            Vec p{12+10*std::sin(j*.32),0,7-12*std::cos(j*.32)};
+            m.tube(last,p,2.4,2.4,j%2?gold:bronze);
+            last=p;
+        }
+        m.oval({0,0,-5},{10,9,12},bronze);
+        m.oval({-3,0,9},{12,10,10},copper);
+        m.oval({-6,-7,9},{9,5,7},ivory);
+        for(double s:{-1.,1.})
+        {
+            m.oval({-8+s*4,-12,11},{2,1,3},black);
+            m.tube({s*7,0,-1},{s*14,0,-14},4,3,steel);
+            m.oval({s*14,0,-14},{5,5,4},gold);
+        }
+        return m;
+    }
+    if(kind==Kind::Electric || kind==Kind::Wasp || kind==Kind::Fish)
+    {
+        if(kind==Kind::Electric)
+            for(double s:{-1.,1.}) for(int j=0;j<3;++j)
+            {
+                Vec p{j*10.,-5,s*6};
+                m.tube(p,p+Vec{8,0,8*s},1.6,1,mint);
+                m.tube(p+Vec{8,0,8*s},p+Vec{10,0,0},1,1.6,mint);
+            }
+        m.oval({-8,0,0},{13,10,10},blue,18,12);
+        for(int i=0;i<5;++i)
+            m.oval({5.+6*i,0,3*std::sin(i*1.25)},{5,6.-i,6.-i},i%2?steel:blue,12,8);
+        m.tube({-18,0,1},{-29,0,0},4,.5,ivory);
+        m.oval({-12,-8,2},{6,3,6},ivory);
+        m.oval({-14,-11,2},{2,1,3},carbon);
+        m.tube({-8,0,-8},{-10,0,-13},4,3,ruby);
+        return m;
+    }
+    if(kind==Kind::Crawler)
+    {
+        m.oval({2,0,0},{18,13,13},violet,20,12);
+        for(int i=0;i<4;++i)
+        {
+            double a=i*.68;
+            Vec p{2-13*std::cos(a),0,11*std::sin(a)};
+            m.tube(p,p+Vec{8,0,5},5,.6,steel,9);
+        }
+        m.oval({-13,-5,1},{8,7,7},ruby);
+        m.oval({-16,-11,2},{4,2,4},ivory);
+        m.oval({-18,-13,2},{1.6,1,2},carbon);
+        return m;
+    }
+    m=machine(kind);
+    if(kind==Kind::Ambush)
+    {
+        m.rim({14,-10,2},5,1.3,gold,16);
+        m.tube({-16,0,3},{-28,0,6},4,2,ruby);
+    }
+    return m;
+}
+inline Mesh fireBreather()
+{
+    Mesh m;
+    constexpr Paint enamel{0x433589,.29,.45},heat{0xff6107,.4,0,5};
+    m.oval({},{37,24,23},enamel,24,16);
+    m.oval({0,0,14},{20,18,15},glass,20,12);
+    m.oval({-8,-20,4},{17,6,6},carbon);
+    for(double side:{-1.,1.})
+    {
+        m.oval({-8+side*7,-26,5},{4,2,2},heat);
+        Vec p{side*31,0,0};
+        m.tube(p-up*12,p+up*11,12,9,steel,14);
+        m.tube(p-up*16,p-up*9,8,7,carbon,14);
+        m.tube(p-up*14,p-up*30,6,.1,heat);
+    }
+    m.tube({-22,-10,-8},{-38,-10,-8},7,10,steel,16);
+    m.tube({-38,-10,-8},{-41,-10,-8},9,9,heat,16);
+    m.tube({0,0,-12},{0,0,-28},13,8,steel,16);
+    m.tube({0,0,-25},{0,0,-32},7,4,heat);
+    return m;
+}
 inline Mesh airship(Mesh m={})
 {
     if(m.vertices.empty())

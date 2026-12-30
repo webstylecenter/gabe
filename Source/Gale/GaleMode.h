@@ -55,9 +55,14 @@ private:
     UPROPERTY() TArray<TObjectPtr<UProceduralMeshComponent>> Reeds;
     UPROPERTY() TArray<TObjectPtr<UProceduralMeshComponent>> RunnerParts;
     UPROPERTY() TArray<TObjectPtr<UProceduralMeshComponent>> Planks;
+    UPROPERTY() TArray<TObjectPtr<UProceduralMeshComponent>> Features;
+    UPROPERTY() TObjectPtr<UProceduralMeshComponent> Pool;
     UPROPERTY() TArray<TObjectPtr<UProceduralMeshComponent>> SpringHeads;
+    UPROPERTY() TObjectPtr<UProceduralMeshComponent> StudioPole;
+    UPROPERTY() TObjectPtr<UProceduralMeshComponent> StudioBoss;
     UPROPERTY() TArray<TObjectPtr<UProceduralMeshComponent>> Props;
     UPROPERTY() TArray<TObjectPtr<UProceduralMeshComponent>> Bullets;
+    UPROPERTY() TArray<TObjectPtr<UProceduralMeshComponent>> Nuts;
     UPROPERTY() TArray<TObjectPtr<UProceduralMeshComponent>> Boss;
     UPROPERTY() TObjectPtr<class UPointLightComponent> Lantern;
     UPROPERTY() TObjectPtr<UProceduralMeshComponent> LampCore;

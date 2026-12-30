@@ -1,0 +1,30 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="icon" href="data:,"><title>Gale Studio · Level Editor</title>
+<link rel="stylesheet" href="style.css">
+<header><strong><i>≋</i> GALE <em>Studio</em></strong><input id="name" aria-label="Course name" maxlength="64">
+<button id="new">New</button><button id="island">Level 2</button><button id="open">Open</button><input id="file" type="file" accept=".json" hidden><button id="download">Export ↓</button><span class="space"></span><small id="state"></small><button id="help">Help</button><button class="primary" id="publish">Publish to Unreal ↗</button></header>
+<main><aside id="tools"><div class="row"><button id="pick">↖ Select</button><button id="pan">✥ Pan</button></div><input id="query" placeholder="Search tools…" type="search"><div id="library"></div></aside>
+<section><nav><button id="undo" title="Ctrl+Z">↶</button><button id="redo" title="Ctrl+Y">↷</button><span class="space"></span><label>Grid <select id="grid"><option value="1">Free</option><option>4</option><option selected>8</option><option>16</option><option>32</option></select></label><button id="anim">▶ Motion</button><button id="less">−</button><button id="zoom">100%</button><button id="more">+</button><button id="fit">Fit</button></nav>
+<div id="layerBar"><span>Layers</span><button data-layer="-1">Background</button><button data-layer="0" class="active">Gameplay</button><button data-layer="1">Foreground</button><label><input id="solo" type="checkbox"> Solo</label><span class="space"></span><button id="refButton">Reference</button></div>
+<div id="viewport"><canvas id="map"></canvas><div id="tip"></div><div id="toast" hidden></div></div><canvas id="mini" height="62"></canvas>
+<footer><span id="coords">X 0 · Y 0</span><span id="status"></span><span class="space"></span>Wheel to zoom · Space + drag to pan</footer></section>
+<aside id="right"><div id="reference" hidden><h3>Reference image</h3>
+<button id="loadRef">Choose image…</button><input id="refFile" type="file" accept="image/png,image/jpeg,image/webp" hidden>
+<div id="refSettings" hidden><p id="refName" class="small"></p>
+<label>Opacity <output id="alpha"></output><input id="opacity" type="range" min="0" max="100"></label>
+<label>Left X<input type="number" id="refX"></label><label>Top Y<input type="number" id="refY"></label><label>Width<input type="number" min="1" id="refWidth"></label>
+<div class="row"><button id="fitRef">Fit course</button><button id="moveRef">Move</button><button id="removeRef">Clear</button></div></div></div><div id="detail"></div><div id="level"></div><div id="notes"></div></aside></main>
+<dialog id="modal"><button onclick="this.parentNode.close()" style="float:right">Close</button><h2>Gale Studio · Level Editor</h2>
+<p>Choose <b>Level 2</b> for a copy of Angel Island or <b>New</b> for a flat course. Export a copy before switching projects. Ctrl+Z undoes changes. Ctrl+Y redoes them.</p>
+<p>Select a tool and click or drag to draw. Press <b>V</b> or right-click to select. Drag yellow handles to reshape an object. Arrow keys move it, Ctrl+D duplicates and Delete removes it. Click the overview to navigate.</p>
+<p><b>Curves</b> · Click a line between two ground nodes or along a floor, ramp, platform or cave. Scroll over the yellow edge to raise or lower its midpoint. Hold Shift for fine changes. Scroll elsewhere to zoom.</p>
+<p><b>Contour</b> · Start at the entrance. Trace the ceiling, back wall and floor in order. Press Enter to open the gap between the ends to the surface. Click the first node to close a room. Backspace undoes a point. Drag Circle to carve a round room. Select an edge to bend or split it.</p>
+<p><b>Devices</b> · Choose a spring direction or lift width under Properties. Attach a monkey from the tree inspector. Place a finish pole directly or use a boss to reveal one after victory.</p>
+<p><b>Caves</b> · Drag from one point on the ground surface to another to carve an underpass. Drag inside the soil for a custom segment. Join endpoints on the grid. The roof opens wherever clearance reaches the surface. Keep at least 52 units of headroom. Avoid overlapping rooms and fixed scene mechanisms.</p>
+<p><b>Environment</b> · Choose the scenery under Course in the right sidebar. The image is a sample. Publish and press 6 in Play to view the result on your route.</p>
+<p><b>Waterfalls</b> · Drag a Water zone and select its border to resize. Add Falling logs to climb. Use Motion to preview the descent. Ceiling spikes hang from your click. Crumble holds for one second. Choose Boss type in Properties.</p>
+<p><b>Supports</b> · Drag a boulder’s top or base, or use Extend to floor. Crumble tapers away from the wall. Override Wall side if needed. Choose a tree’s Support by height to attach it to a raised platform.</p>
+<p><b>Layers</b> · Scenery has no collision. Use Solo to hide inactive layers. Reference images stay in this browser. Set their position and opacity in Reference. Use Move to drag the image, then turn Move off.</p>
+<p>Enemy sprites represent the selected 3D model. Default behavior uses its existing routine. Drag an enemy to set a patrol range. Motion previews are approximate.</p>
+<p>Add an AI note to describe a change. Copy the notes to chat or point to Saved/Courses/Atelier-notes.txt after publishing.</p>
+<p><b>Ctrl+S</b> publishes locally. Press <b>6</b> during Play to restart on your course. Use Test spawn to start near an edit. Key 2 loads the original level.</p></dialog>
+<script src="compile.js"></script><script src="app.js"></script></html>

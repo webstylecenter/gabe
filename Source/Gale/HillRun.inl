@@ -10,6 +10,11 @@ void replayCommand(int a,int frame)
     step({dir,a==4 || a==7,jump && a!=5,frame==0 && jump && grounded});
 }
 #endif
+int vineIndex=-1, vineDelay=0, element=0;
+bool airSkill=false, miniCleared=false;
+bool mini() const { return map.jungle && !miniCleared && x<map.second; }
+double arenaEnd() const { return map.jungle ? arenaCenter()+352 : map.finish; }
+
 int bankSlip=0;
 int launchTime=0, springIndex=-1, springTick=-100;
 struct Shot { Point p; double dx,dz; int life; int delay=0,owner=-1; };
@@ -28,7 +33,7 @@ int support=-1,health=8,hitDelay=0,arenaTime=0;
 double respawn=0,respawnZ=0;
 bool underground() const
 {
-    if(chuteIndex>=0 || map.climbing(x)) return true;
+    if((passageIndex>=0 && !map.passages[passageIndex].spiral) || chuteIndex>=0 || map.climbing(x)) return true;
     for(auto cave:map.grottoes)
         if(x>=cave.left && x<=cave.right && z+24<cave.z) return true;
     for(auto t:map.tunnels)
@@ -40,9 +45,12 @@ bool underground() const
 int defeat=0,invincible=0,shoes=0;
 bool barrier=false;
 double bossX=96;
+#include "IslandDevices.inl"
+#include "IslandRun.inl"
 Point craft() const
 {
     int t=arenaTime;
+    if(map.jungle) return islandShip();
     double h=416-std::min(t,184)+.25*std::clamp(t-184,0,96);
     h-=std::floor(4*std::sin(tau*(t-1)/128.));
     if(defeat>180)
@@ -117,6 +125,18 @@ int fallTime(size_t i,double at) const
 {
     auto d=map.decks[i];
     int t=age(i);
+    if(map.jungle || map.workshop)
+    {
+        if(hiddenDeck(i)) return 120;
+        if(t>=0 && (d.type==StepRock || d.type==DiveRock || d.type==RollFloor || d.type==DashGate || d.type==PitStone)) return t;
+        if(d.type==FragileLip && d.radius!=0)
+        {
+            int slice=std::clamp(int((at-d.left)/16),0,d.pieces()-1);
+            return t<0?-1:t-60-(d.radius<0?d.pieces()-1-slice:slice);
+        }
+        if(d.type==RopeBridge || d.type==FragileLip)
+            return t<0?-1:t-5-int((at-d.left)/12);
+    }
     if(d.type==5) return t-30;
     if(d.type==7)
     {
@@ -154,7 +174,34 @@ void patrol()
         auto& e=patrols[i];
         e.previous={e.x,e.z};
         auto home=map.guards[i];
-        Kind kind=map.foes[i].kind;
+        auto spec=map.foes[i];
+        Kind kind=spec.kind;
+        if(spec.motion)
+        {
+            e.hidden=false;e.active=true;
+            if(spec.motion==1 || std::abs(x-e.x)>900) continue;
+            double pos=e.x+e.direction*spec.speed;
+            bool bounce=spec.motion==3 || spec.motion==4;
+            if(bounce && std::abs(pos-home)>=spec.range)
+            {
+                pos=home+e.direction*spec.range;e.direction=-e.direction;
+            }
+            if(spec.motion==3)
+            {
+                double floor=map.lane(pos,e.z-16);
+                for(size_t j=0;j<map.decks.size();++j)
+                {
+                    auto& surface=map.decks[j];
+                    double at=pos-surface.shift(ticks);
+                    if(at<surface.left || at>surface.right || fallTime(j,pos)>=0)continue;
+                    double height=deckTop(j,pos);
+                    if(std::abs(height+16-e.z)<std::abs(floor+16-e.z)) floor=height;
+                }
+                if(std::abs(floor+16-e.z)>28) {e.direction=-e.direction;continue;}
+                e.z=floor+16;
+            }
+            e.x=pos;continue;
+        }
         double dx=x-e.x;
         // Start the patrol when its lane approaches the recorded viewport.
         // Keep it alive beyond the edge so a turn cannot reset its phase.
@@ -178,6 +225,21 @@ void patrol()
         if(!e.active || (std::abs(x-home)>480 && std::abs(dx)>320) || std::abs(z-map.foes[i].z)>448)
         {
             e={home,map.foes[i].z,map.foes[i].direction,0,0,0,kind==Kind::Ambush || kind==Kind::Missile};
+            continue;
+        }
+        if(kind==Kind::Electric)
+        {
+            e.x=home+54*std::sin(ticks*.027);
+            e.z=map.foes[i].z+12*std::sin(ticks*.054);
+            e.direction=std::cos(ticks*.027)>0?1:-1;continue;
+        }
+        if(kind==Kind::Bloom || kind==Kind::Monkey)
+        {
+            int volley=(++e.steps)%300;
+            if(kind==Kind::Bloom && (volley==1 || volley==32))
+                shots.push_back({{home,e.z+15},volley==1?-1.85:1.85,5.4,110,0,-4});
+            if(kind==Kind::Monkey && volley%100==36)
+                shots.push_back({{home,e.z-18},std::clamp(dx/35.,-1.6,1.6),-1,110,0,-5});
             continue;
         }
         if(kind==Kind::Ambush || kind==Kind::Missile)
@@ -229,6 +291,16 @@ void patrol()
         }
         if(kind==Kind::Wasp)
         {
+            if(map.jungle)
+            {
+                ++e.steps;
+                e.x=home+66*std::sin(e.steps*.033);
+                e.z=map.foes[i].z+23*std::sin(e.steps*.072);
+                e.direction=x>e.x?1:-1;
+                if(e.steps%112==54 && std::abs(dx)<185)
+                    shots.push_back({{e.x,e.z-8},2.4*e.direction,-1.7,100});
+                continue;
+            }
             // HACHI: wind-up, delayed shot and recovery once per pass.
             if(e.rest)
             {
@@ -322,6 +394,18 @@ void solidContacts(double old,double before,bool walk)
         auto d=map.decks[i];
         if(d.type==0 && walk && support>=0 && map.decks[support].bank() &&
            map.decks[support].right==d.left && x>=old) continue;
+        if((map.jungle || map.workshop) && x>=d.left-10 && x<=d.right+10 && age(i)<0)
+        {
+            bool descending=!walk && vz<=0 && before>=d.a-1 && z<=d.a;
+            bool crush=descending && (d.type==PitStone || (holdingDown && (d.type==DiveRock || d.type==StepRock)));
+            bool smash=d.type==DashGate && rolling && std::abs(vx)>=4.5 && z<d.a && z+head>d.a-d.depth();
+            if(crush || smash || (d.type==RollFloor && x>=d.left && x<d.right && rolling && holdingDown && std::abs(vx)>4 && std::abs(z-d.a)<16))
+            {
+                breakDevice(i);
+                if(d.type==RollFloor || d.type==DiveRock) {vx*=.12;vz=-3;grounded=false;support=-1;}
+                continue;
+            }
+        }
         if(!d.solid() || x<d.left-10 || x>d.right+10 || fallTime(i,x)>=0) continue;
         double h=deckTop(i,x);
         if(d.type==9 && rolling && std::abs(vx)>=4.5 && z<h && z+head>h-d.depth() &&
@@ -375,7 +459,7 @@ void solidContacts(double old,double before,bool walk)
             int prize=i<map.prizes.size()?map.prizes[i]:6;
             if(prize==2) ++lives;
             if(prize==3) shoes=1200;
-            if(prize==4) barrier=true;
+            if(prize==4 || prize>=7) {barrier=true; element=prize>=7?prize:0;}
             if(prize==5) invincible=1200;
             if(prize==6) rings+=10;
             if(!grounded) { z=b.z+15;vz=4; }
@@ -386,13 +470,52 @@ void solidContacts(double old,double before,bool walk)
         slab(b.x-15,b.x+15,b.z+15,b.z-15,0,0);
     }
     // A cliff must not snap the player to its top on a single step.
-    if(!map.climbing(old) && map.ground(x)>std::max(before,z)+std::max(.1,std::abs(x-old)*1.6) &&
+    if((!map.jungle || map.workshop) && !map.carved(x) && !map.carved(old) && !map.climbing(old) && map.ground(x)>std::max(before,z)+std::max(.1,std::abs(x-old)*1.6) &&
        map.ground(old)<=before+1 && std::abs(x-old)>0)
     { x=old;vx=0; }
 }
 void hillStep(Input in)
 {
+    holdingDown=in.down;
+    if(passageIndex>=0) {ridePassage();return;}
     patrol();
+    if(map.jungle || map.workshop)
+    {
+        if((map.jungle && rideBend()) || swingStep(in)) return;
+        if(grounded) airSkill=false;
+        if(submerged() && element==7) {element=0;barrier=false;}
+        if(!grounded && attack && in.pressed && !airSkill && vineIndex<0 && !stun)
+        {
+            airSkill=true;
+            buffer=0;
+            if(element==7) { vx=facing*12;vz=0; }
+            else if(element==8) vz=6.5;
+            else if(element==9) { vx=0;vz=-10; }
+            else shield=std::max(shield,8);
+        }
+
+    }
+    if(vineDelay) --vineDelay;
+    if(!grounded && !stun && !vineDelay && vineIndex<0 && vx>0)
+        for(size_t i=0;i<map.vines.size();++i)
+        {
+            auto v=map.vines[i];
+            if(x>=v.left && x<v.right-12 && std::abs(z+38-v.height(x,0,0))<15)
+            { vineIndex=int(i);buffer=0;break; }
+        }
+    if(vineIndex>=0)
+    {
+        auto v=map.vines[vineIndex];
+        vx=std::clamp(vx+.11,6.,13.);
+        x=std::min(v.right,x+vx); z=v.height(x,0,0)-38;
+        attack=rolling=false; vz=0;
+        if(in.pressed || in.down || x>=v.right)
+        {
+            vineIndex=-1; vineDelay=20; buffer=0;
+            attack=in.pressed; vz=attack?6.5:0;
+        }
+        return;
+    }
     if(chuteIndex>=0)
     {
         auto tube=map.tunnels[chuteIndex];
@@ -413,9 +536,9 @@ void hillStep(Input in)
     for(size_t i=0;i<map.decks.size();++i)
     {
         auto d=map.decks[i];
-        if((d.type==5 || d.type==7) && age(i)>90 && (x<d.left-512 || x>d.right+512))
+        if((d.type==5 || d.type==7 || d.type==FragileLip || d.type==RopeBridge) && age(i)>90 && (x<d.left-512 || x>d.right+512))
             trigger[i]=-1;
-        if(d.type==1)
+        if(d.type==1 || d.type==RopeBridge)
         {
             double u=std::clamp((x-d.left)/(d.right-d.left),0.,1.);
             sag[i]+=.21*((support==int(i) ? 16.*4*u*(1-u) : 0.)-sag[i]);
@@ -424,7 +547,7 @@ void hillStep(Input in)
     if(support>=0 && grounded)
     {
         auto d=map.decks[support];
-        if(fallTime(support,x)>=0)
+        if(fallTime(support,x)>=0 || (d.type==LogStream && d.phase(ticks,480)==0))
         {
             grounded=false;support=-1;tilt=0;
         }
@@ -433,7 +556,7 @@ void hillStep(Input in)
             double from=x,feet=z;
             x+=d.shift(ticks)-d.shift(ticks-1);
             z=deckTop(support,x);
-            if(d.type==6 || d.type==2 || d.type==3 || d.type==12)
+            if(d.type==Shuttle || d.type==6 || d.type==2 || d.type==3 || d.type==12)
             {
                 solidContacts(from,feet,true);
                 if(z<deckTop(support,x)-.1) {support=-1;grounded=false;}
@@ -452,7 +575,7 @@ void hillStep(Input in)
     }
     double old=x,before=z;
     bool walk=grounded;
-    double limit=shoes?12.:6.;
+    double limit=submerged()?3.:shoes?12.:6.;
     if(grounded)
     {
         chain=0;
@@ -467,12 +590,22 @@ void hillStep(Input in)
         if(charge>0) { vx=facing*(7+charge); charge=0; rolling=true; }
         if(in.down && std::abs(vx)>=1.03125) rolling=true;
         if(std::abs(vx)<.5 && !map.covered(x)) rolling=false;
-        if(buffer) { detach(6.5); walk=false; }
+        if(buffer)
+        {
+            // A jump from a steep uphill bank must not reverse the runner
+            // when the stick is held uphill at walking speed.
+            double forward=vx*std::cos(tilt);
+            detach(6.5);
+            if(map.jungle && in.direction*forward>=0 && in.direction*vx<0) vx=forward;
+            walk=false;
+        }
         else
         {
             double slope=std::sin(tilt);
             // The inter-act ramps join different vertical map origins.
             if(map.climbing(x)) slope=0;
+            if((map.jungle || map.workshop) && !rolling && slope*in.direction>0 && std::abs(vx)<3)
+                slope=std::clamp(slope,-.25,.25);
             skid=(!rolling && vx*in.direction<-4);
             vx-=slope*(rolling ? (vx*slope<0 ? .3125 : .078125) : .125);
             if(rolling || !in.direction)
@@ -495,10 +628,48 @@ void hillStep(Input in)
         if(!launchTime && !in.jump && attack && !rolling && vz>4) vz=4;
         if(!launchTime && vz>0 && vz<4 && std::abs(vx)>=.125) vx-=std::floor(vx*8)/256.;
         z+=vz;
-        vz=std::max(-16.,vz-.21875);
+        vz=submerged()?std::max(-5.,vz-.08):std::max(-16.,vz-.21875);
     }
     vx=std::clamp(vx,-17.,17.);
-    x=std::clamp(x+vx*std::cos(tilt),arenaTime && (health || defeat<180) ? map.finish-500 : -72.,arenaTime && (health || defeat<180) ? map.finish-204 : map.finish);
+    x=std::clamp(x+vx*std::cos(tilt),arenaTime && (health || defeat<180) ? arenaEnd()-500 : -72.,arenaTime && (health || defeat<180) ? arenaEnd()-204 : map.finish+(map.jungle?148:0));
+    if(map.jungle)
+    {
+        if(old>=13848 && old<=13992 && before<-484)
+        {
+            if(x<13848) {x=13848;vx=0;}
+            if(x>=13992)
+            {
+                if(pitCleared && rolling && vx>5)
+                {
+                    vz=7.6;vx=3.4;grounded=walk=false;support=-1;
+                    events.push_back({Cue::Boost,center()});
+                }
+                else {x=13991;vx=0;}
+            }
+        }
+        if(walk && vx<-5 && old>=18112 && x<18112 && before<-400)
+        {
+            wallRun=1;grounded=false;attack=true;
+            events.push_back({Cue::Boost,center()});
+            return;
+        }
+        // The floor of the galleries is independent of the surface above.
+        if(old>=5360 && old<5472 && before<-150) x=std::clamp(x,5361.,5471.);
+        if(old>=7824 && old<8032 && before<-155) x=std::clamp(x,7825.,8031.);
+        if(raidEnd<0 && old<=map.beacon+180 && x>map.beacon+180) {x=map.beacon+180;vx=0;}
+        if(chase>0 && chase<1800 && x<map.bridgeX-300)
+        {
+            double front=map.runway()+chase*5.73;
+            x=std::clamp(x,front-120,front+160);
+        }
+        }
+    if(map.jungle || map.workshop)
+    {
+        if(enterPassage(old)) return;
+        for(auto& path:map.passages)
+            if(!path.spiral && old>=path.line.back().x && x<path.line.back().x)
+            {x=path.line.back().x;vx=0;}
+    }
     if(walk && support>=0 && map.decks[support].descent())
     {
         const auto& d=map.decks[support];
@@ -557,8 +728,38 @@ void hillStep(Input in)
             return;
         }
     }
+    if(map.workshop && walk && vx>=3)
+        for(auto ramp:map.kickers)
+            if(old<ramp.x && x>=ramp.x && std::abs(before-ramp.z)<24)
+            {
+                z=ramp.z;vz=ramp.power;tilt=0;launchTime=20;
+                grounded=false;rolling=attack=true;support=-1;
+                events.push_back({Cue::Boost,center()});
+                return;
+            }
     solidContacts(old,before,walk);
-    double floor=map.ground(x);
+    double floor=map.jungle?jungleFloor(x):map.ground(x);
+    const auto* passage=map.corridor(x,before);
+    if(!map.caves.empty())
+    {
+        auto* prior=map.corridor(old,before);
+        if((prior && !passage && floor>before+18) ||
+           (prior && passage && passage->height(x)>before+18 && prior->height(old)<=before+1) ||
+           (passage && passage->headroom(x)<(rolling||attack?29.:39.) && passage->height(x)+passage->headroom(x)<map.ground(x)))
+        {
+            x=old;vx=0;passage=prior;floor=map.jungle?jungleFloor(x):map.ground(x);
+        }
+        if(passage)
+        {
+            floor=passage->height(x);
+            double roof=floor+passage->headroom(x);
+            if(roof<map.ground(x))
+            {
+                double head=rolling || attack ? 28. : 38.;
+                if(z+head>roof) {z=roof-head;vz=std::min(vz,0.);}
+            }
+        }
+    }
     int next=-1;
     for(size_t i=0;i<map.decks.size();++i)
     {
@@ -566,6 +767,7 @@ void hillStep(Input in)
         double at=x-d.shift(ticks);
         if(fallTime(i,x)>=0 || at<d.left-4 || at>d.right+4) continue;
         double h=deckTop(i,x);
+        if(d.type==LogStream && d.phase(ticks,480)==0)continue;
         double previous=d.height(old-d.shift(ticks-1),ticks-1,sag[i]);
         if(d.type==5) previous-=std::clamp(age(i)-1,0,8);
         if(d.type==0 && d.radius>0 && (at<d.left || at>d.right)) continue;
@@ -605,13 +807,21 @@ void hillStep(Input in)
         vz=0;
         attack=false;
         tilt=next<0 && std::abs(z-map.ground(x))<.1 ? std::clamp(map.angle(x),-.86,.86) : 0.;
+        if(next<0 && passage)tilt=std::atan((passage->height(x+1)-passage->height(x-1))*.5);
         if(next>=0)
         {
             auto d=map.decks[next];
-            if((d.type==5 || d.type==7) && age(next)<0) trigger[next]=ticks;
+            if((d.type==5 || d.type==7 || d.type==RopeBridge || d.type==FragileLip) && age(next)<0) trigger[next]=ticks;
             if(d.type==1) tilt=std::atan((deckTop(next,x+4)-deckTop(next,x-4))/8.);
-            if(d.terrain()) tilt=std::atan2(d.b-d.a,d.right-d.left);
+            if(d.terrain()) tilt=d.bend?std::atan((d.height(x+1,0,0)-d.height(x-1,0,0))*.5):std::atan2(d.b-d.a,d.right-d.left);
             if(d.bank()) tilt=std::atan((d.height(x+1,0,0)-d.height(x-1,0,0))*.5);
+        }
+        if(map.jungle && walk && old<19968 && x>=19968 && vx>=4 && std::abs(z+16)<3)
+        {
+            vx=8.3;vz=8.87;tilt=0;launchTime=69;
+            grounded=false;rolling=attack=true;support=-1;
+            events.push_back({Cue::Boost,center()});
+            return;
         }
         for(auto lip:map.launches)
             if(walk && old<lip.x && x>=lip.x && vx>=4 && std::abs(z-lip.z)<2)
@@ -622,6 +832,11 @@ void hillStep(Input in)
                 events.push_back({Cue::Boost,center()});
                 return;
             }
+        if(!walk && element==9 && airSkill)
+        {
+            vz=7.5;grounded=false;attack=true;support=-1;airSkill=false;
+            return;
+        }
         if(!walk) rolling=in.down && std::abs(vx)>.6;
         for(size_t i=0;i<map.loops.size();++i)
         {
@@ -629,7 +844,7 @@ void hillStep(Input in)
             if(cooldown || std::abs(z-l.elevation)>15 || (old-l.x)*(x-l.x)>0 || old==x) continue;
             if(std::abs(vx)<4) continue;
             entry=vx>0 ? 1 : -1;
-            vx=entry*std::max(11.,std::abs(vx));
+            vx=entry*std::max(map.workshop?std::max(11.,std::sqrt(l.radius*1.27)):11.,std::abs(vx));
             loop=int(i);
             phase=tilt=(entry>0 ? 0 : tau)+(x-l.x)/l.radius;
             support=-1;
@@ -644,19 +859,70 @@ void hillStep(Input in)
         tilt=0;
     }
     for(size_t i=0;i<map.pads.size();++i)
-        if(!cooldown && std::abs(map.pads[i]-x)<16 && std::abs(z-map.springZ[i])<24 && vz<=0)
+        if(!cooldown && std::abs(map.pads[i]-x)<(map.padAngle(i)?22:16) &&
+           std::abs(z-map.springZ[i])<24 && (vz<=0 || map.padAngle(i)!=0))
         {
             grounded=rolling=attack=false;
             support=-1;
             springIndex=int(i); springTick=ticks;
             vz=i<map.springPower.size()?map.springPower[i]:10.;
+            if(double dir=map.padAngle(i))
+            {
+                vx=vz*std::sin(dir);vz=std::max(0.,vz*std::cos(dir));
+                facing=vx>0?1:-1;launchTime=14;
+                if(vz<.01){vz=0;rolling=true;}
+            }
             cooldown=18;
             tilt=0;
             events.push_back({Cue::Jump,center()});
         }
 }
+int guardianHits=0,guardianDelay=0,guardianTime=0,guardianFall=0;
+bool poleReady() const {return map.goalMode==2 || (map.goalMode==3 && guardianFall>=45);}
+Point guardian() const {
+    if(map.fireBoss)
+        return {map.goal.x+118*std::sin(guardianTime*.035),
+                map.goal.z+92+36*std::cos(guardianTime*.07)+guardianFall*2};
+    return {map.goal.x+96*std::sin(guardianTime*.027),
+            map.goal.z+84+28*std::cos(guardianTime*.042)+guardianFall*2};
+}
+void updateGuardian()
+{
+    if(guardianFall){++guardianFall;return;}
+    if(std::abs(x-map.goal.x)>440 || std::abs(z-map.goal.z)>300)return;
+    ++guardianTime;
+    if(guardianDelay)--guardianDelay;
+    auto body=guardian();
+    if(map.fireBoss && guardianTime%144==44)
+    {
+        for(int i=-1;i<=1;++i)
+            shots.push_back({{body.x,body.z-24},i*1.9,-3.3,104,0,-4});
+    }
+    else if(!map.fireBoss && guardianTime%120==80)
+    {
+        double angle=std::atan2(z+18-body.z,x-body.x);
+        shots.push_back({body,4*std::cos(angle),4*std::sin(angle),125,0,-2});
+    }
+    if(!guardianDelay && touches(body,29,25))
+    {
+        if(attack || rolling || invincible)
+        {
+            events.push_back({Cue::Crash,body});
+            guardianDelay=42;shield=std::max(shield,44);grounded=false;
+            support=-1;vx*=-.5;vz=4;attack=true;
+            if(++guardianHits>=map.goalHits){guardianFall=1;score+=1000;shots.clear();}
+        }
+        else if(!shield)damage();
+    }
+}
 void encounters(Point p)
 {
+    if(passageIndex>=0) return;
+    if(map.jungle || map.workshop)
+    {
+        islandEvents();
+        if(x>=map.second) miniCleared=true;
+    }
     if(x>=map.second && respawn<map.second)
     {
         respawn=map.second;
@@ -664,10 +930,10 @@ void encounters(Point p)
         events.push_back({Cue::Save,p});
     }
     for(auto post:map.posts)
-        if(post.x>respawn && std::abs(post.x-x)<15 && std::abs(post.z+18-p.z)<42)
+        if(post.x>respawn && (map.jungle ? x>=post.x : std::abs(post.x-x)<15 && std::abs(post.z+18-p.z)<42))
         {
             respawn=post.x;
-            respawnZ=post.z;
+            respawnZ=map.jungle?std::max(post.z,map.lane(post.x,post.z)):post.z;
             events.push_back({Cue::Save,p});
         }
     if(chuteIndex<0 && !shield)
@@ -675,6 +941,8 @@ void encounters(Point p)
         double head=z+(rolling || attack ? 31 : 40);
         for(auto s:map.spikes)
             if(std::abs(s.x-x)<23 && head>s.z-16 && z<s.z+16) {damage();return;}
+        for(auto s:map.ceilingSpikes)
+            if(std::abs(s.x-x)<23 && head>s.z-32 && z<s.z) {damage();return;}
         for(auto s:map.teeth)
             if(std::abs(s.x-x)<12 && head>s.z && z<s.z+32) {damage();return;}
         for(auto s:map.wallTeeth)
@@ -691,9 +959,19 @@ void encounters(Point p)
             continue;
         }
         q.p.x+=q.dx; q.p.z+=q.dz;
-        if(std::abs(q.dx)<2) q.dz-=.21875;
+        if(q.owner!=-2 && std::abs(q.dx)<2) q.dz-=.21875;
         --q.life;
-        if(q.p.z<=map.ground(q.p.x)) {q.life=0;continue;}
+        if(q.p.z<=map.lane(q.p.x,q.p.z))
+        {
+            q.life=0;
+            if(q.owner==-3)
+            {
+                blastTick=ticks;blastX=q.p.x;
+                events.push_back({Cue::Crash,q.p});
+                if(!shield && x<=blastX+32 && z<map.ground(x)+60) {damage();return;}
+            }
+            continue;
+        }
         for(size_t i=0;i<map.decks.size();++i)
         {
             auto d=map.decks[i];
@@ -702,30 +980,42 @@ void encounters(Point p)
             if(q.p.z<=top && q.p.z>=d.underside(top)) {q.life=0;break;}
         }
         if(!q.life) continue;
-        if(chuteIndex<0 && !shield && touches(q.p,6,6)) {damage();return;}
+        if(chuteIndex<0 && !shield && (element!=7 || q.owner==-5) && (q.owner==-2?touches(q.p,14,14):touches(q.p,6,6))) {damage();return;}
     }
     std::erase_if(shots,[](const Shot& q){return q.life<=0;});
-    if(chuteIndex>=0 || (!arenaTime && x<map.finish-352)) return;
+
+    if(map.goalMode==3)updateGuardian();
+    if((map.goalMode && !mini()) || (map.workshop && !map.jungle) || chuteIndex>=0 || (!arenaTime && x<arenaEnd()-352-(map.jungle && !mini()?94:0))) return;
+    if(!arenaTime && mini()) health=6;
     if(!health)
     {
         ++defeat;
+        if(mini() && defeat>90)
+        {
+            miniCleared=true;
+            health=8;arenaTime=defeat=hitDelay=0;
+            shots.clear();
+            return;
+        }
         if(defeat<=180 && defeat%8==0) events.push_back({Cue::Crash,craft()});
         return;
     }
     flyBoss();
+    if(map.jungle) {islandAttack(); if(!arenaTime) return;}
     if(hitDelay) --hitDelay;
     auto b=craft();
-    if(!hitDelay && touches(b,24,24))
+    if(canHitShip() && !hitDelay && touches(b,24,24))
     {
         if(attack || rolling || invincible)
         {
             hitDelay=32;
             vx*=-.5; vz*=-.5;
+            if(map.jungle) {vz=4;attack=true;shield=std::max(shield,46);}
             grounded=false;
             if(!--health) {score+=1000;defeat=1;}
             events.push_back({Cue::Crash,b});
         }
         else if(!shield) damage();
     }
-    else if(arenaTime>280 && !shield && touches(wreckingBall(),20,20)) damage();
+    else if(!map.jungle && arenaTime>280 && !shield && touches(wreckingBall(),20,20)) damage();
 }

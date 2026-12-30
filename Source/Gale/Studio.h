@@ -490,10 +490,11 @@ struct Garden
 
     void turf(const Course& map,int lo,int hi)
     {
-        for(int x=lo;x<hi;x+=16)
+        int stride=map.workshop?4:16;
+        for(int x=lo;x<hi;x+=stride)
         {
-            if(map.tubeFloor(x)) continue;
-            Vec p{x*1.,-48,map.ground(x)},q{x+16.,-48,map.ground(x+16)};
+            if(map.tubeFloor(x) || map.openSpan(x+stride*.5) || map.carved(x+stride*.5)) continue;
+            Vec p{x*1.,-48,map.ground(x)},q{x+(map.workshop?4.:16.),-48,map.ground(map.workshop?std::nextafter(x+4.,double(x)):x+16.)};
             if(!map.hill() || std::abs(q.z-p.z)<=32)
                 m.quad(p,q,q-front*103,p-front*103,leaf);
         }
@@ -502,19 +503,20 @@ struct Garden
     // A projecting turf lip, shaded roots and exposed ochre soil.
     void coast(const Course& map,int lo,int hi)
     {
-        for(int x=lo;x<hi;x+=16)
+        int stride=map.workshop?4:16;
+        for(int x=lo;x<hi;x+=stride)
         {
-            if(map.tubeFloor(x)) continue;
-            double a=map.ground(x),b=map.ground(x+16);
-            Vec p{x*1.,-48,a},q{x+16.,-48,b};
+            if(map.tubeFloor(x) || map.openSpan(x+stride*.5) || map.carved(x+stride*.5)) continue;
+            double a=map.ground(x),b=map.ground(map.workshop?std::nextafter(x+4.,double(x)):x+16.);
+            Vec p{x*1.,-48,a},q{x+(map.workshop?4.:16.),-48,b};
             double shade=1+.07*std::sin(x*.048)+.04*std::sin(x*.017);
             constexpr Paint soil[]={{0x67ad25,.85},{0x315e1f,.93},{0x5c392a,.94},{0x946043,.86}};
             for(int i=0;i<4;++i)
                 {
-                    Paint top=season==3 ? Paint{0xe3f6ff,.83} : season==2 ? Paint{0xb65a1d} : soil[i];
+                    Paint top=map.scorched(x) ? Paint{0x603322} : season==3 ? Paint{0xe3f6ff,.83} : season==2 ? Paint{0xb65a1d} : soil[i];
                     m.quad(bankEdge(p,i+1),bankEdge(q,i+1),bankEdge(q,i),bankEdge(p,i),(i<2?top:soil[i]).tint(shade));
                 }
-            if(map.covered(x) || map.byFalls(x,78) || (map.hill() && std::abs(a-b)>32)) continue;
+            if(map.scorched(x) || (map.jungle && std::abs(x-6496)<200) || map.covered(x) || map.byFalls(x,78) || (map.hill() && std::abs(a-b)>32)) continue;
             bool cave=false;
             for(auto g:map.grottoes) if(x>=g.left-48 && x<=g.right+48) cave=true;
             if(cave) continue;
@@ -530,24 +532,30 @@ struct Garden
     // Shared border coordinates keep the cliff continuous between culling chunks.
     void cliff(const Course& map,int lo,int hi)
     {
-        auto point=[&](double x,double depth){
+        bool leftCut=false,rightCut=false;
+        auto point=[&](double x,double depth,bool atEnd=false){
             double z=map.ground(x)-depth;
+            if(atEnd ? rightCut : leftCut)return Vec{x,-48,z};
             double folds=6*std::sin(.041*x+.037*z)+3*std::cos(.135*x-.02*z)
                         +8*std::sin(.026*x+.4*std::sin(.093*z))+2*std::sin(.29*x+.2*z);
             double transition=std::clamp((depth-18.)/24.,0.,1.);
             return Vec{x,-42.-transition*(16.+folds),z};
         };
-        for(int x=lo;x<hi;x+=8)
+        int stride=map.workshop?4:8;
+        for(int x=lo;x<hi;x+=stride)
         {
-            if(map.tubeFloor(x)) continue;
-            if(map.hill() && x%16==0)
+            if(map.tubeFloor(x) || map.openSpan(x+stride*.5) || map.carved(x+stride*.5)) continue;
+            if(map.hill() && (map.workshop || x%16==0))
             {
-                Vec p{x*1.,-48,map.ground(x)},q{x+16.,-48,map.ground(x+16)};
+                Vec p{x*1.,-48,map.ground(x)},q{x+(map.workshop?4.:16.),-48,map.ground(map.workshop?std::nextafter(x+4.,double(x)):x+16.)};
                 if(std::abs(q.z-p.z)>32) m.quad(p,q,q-front*103,p-front*103,bark);
             }
+            leftCut=map.workshop && map.carved(x-2);
+            rightCut=map.workshop && map.carved(x+stride+2);
             for(double d=18;d<162;d+=8)
-                m.quad(point(x,d+8),point(x+8,d+8),point(x+8,d),point(x,d),bark);
-            m.quad({double(x),-47,-620},{x+8.,-47,-620},point(x+8,162),point(x,162),bark);
+                m.quad(point(x,d+8),point(x+stride,d+8,true),point(x+stride,d,true),point(x,d),bark);
+            double bottom=map.jungle?-970.:-620.;
+            m.quad({double(x),-47,bottom},{x+double(stride),-47,bottom},point(x+stride,162,true),point(x,162),bark);
         }
     }
 
@@ -638,7 +646,7 @@ struct Garden
         }
         for(double at:{map.beacon,map.second,map.finish})
         {
-            if(!at) continue;
+            if((map.workshop && !map.jungle && (map.goalMode || at!=map.finish)) || !at || (map.jungle && at==map.finish)) continue;
             Vec p{at,34,map.ground(at)};
             bool end=at==map.finish;
             double h=end ? 180 : 90;
@@ -755,6 +763,7 @@ struct Garden
                 // Recess the near water beneath the deep valley. Preserve the
                 // offshore horizon and waterfall pools behind the track.
                 if(map.hill()) z-=124*std::clamp((400-y)/240.,0.,1.);
+                if(map.forest()) z=-820.+380*std::clamp((y-450)/1400.,0.,1.);
                 Vec n{-.045*std::cos(.015*x+.03*y)+.0392*std::sin(.028*x-.063*y),
                       -.09*std::cos(.015*x+.03*y)-.0882*std::sin(.028*x-.063*y),1};
                 double shallows=.94+.21*std::sin(.003*x+.007*y)+.11*std::cos(.008*x-.013*y);
@@ -778,6 +787,10 @@ struct Garden
         {
             // The lip rolls over the rock, then height follows free-fall time squared.
             // Each column shares vertices with its neighbours, avoiding overlapping strips.
+            double base=map.hill()?-590.:-474.;
+            for(auto zone:map.pools)
+                if(f.x>=zone.left && f.x<=zone.right && f.top>=zone.surface)
+                    base=std::max(base,zone.surface-6);
             constexpr int bands=56,steps=38;
             for(int k=0;k<=steps;++k)
                 for(int j=0;j<=bands;++j)
@@ -787,7 +800,7 @@ struct Garden
                     double flutes=1.3*std::sin(u*59+4*t)+.6*std::sin(u*123+3*t);
                     double curl=map.hill()?21.:72.;
                     double y=f.lip(map.hill())+curl*std::exp(-21*t)-64*t+flutes;
-                    double drop=f.top+(map.hill()?590:474);
+                    double drop=f.top-base;
                     double z=f.top+8-drop*t*t;
                     Vec normal=Vec{ .24*std::cos(u*59+4*t),-1,(21*curl*std::exp(-21*t)+64)/(1+2*t*drop)}.unit();
                     int v=m.vertex({x,y,z},normal,Paint{0x529cb1,.24});

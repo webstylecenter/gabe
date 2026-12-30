@@ -76,7 +76,7 @@ void Lagoon(Gale::Art::Mesh& m,double x,double y,int index)
 void AGaleMode::BuildHill()
 {
     using namespace Gale::Art;
-    RunnerParts.Reset(); Planks.Reset(); SpringHeads.Reset(); Props.Reset(); Bullets.Reset(); Boss.Reset();
+    RunnerParts.Reset(); Planks.Reset(); Features.Reset(); Pool=nullptr; SpringHeads.Reset(); StudioPole=nullptr; StudioBoss=nullptr; Props.Reset(); Bullets.Reset(); Nuts.Reset(); Boss.Reset();
     Lantern=nullptr; LampCore=nullptr;
     TArray<uint8> Bytes;
     if(FFileHelper::LoadFileToArray(Bytes,*(FPaths::ProjectContentDir()/TEXT("Courses/Runner.bin"))))
@@ -114,6 +114,44 @@ void AGaleMode::BuildHill()
     if(!c.hill()) return;
     // The monitors hidden in the map's foliage use real palm leaves in
     // front of the screen. Keep the trunk behind the gameplay plane.
+    Mesh Static,bedrock;
+    if(c.workshop)
+    {
+#include "StudioScenery.inl"
+    }
+    if(c.jungle)
+    {
+#include "IslandArt.inl"
+    }
+    else if(c.workshop)
+    {
+        for(auto p:c.largeRings)
+        {
+            Mesh ring;
+            ring.rim({},23,5,gold,48,12);
+            Features.Add(Model(ring));
+            Features.Last()->SetRelativeLocation(HillPos(p.x,p.z));
+        }
+        for(auto p:c.swings)
+        {
+            Mesh rope;
+            rope.tube({},{0,0,-152},2,2,bronze);
+            rope.rim({0,0,-152},10,3,gold);
+            Features.Add(Model(rope));
+            Features.Last()->SetRelativeLocation(HillPos(p.x,p.z));
+        }
+        for(auto& path:c.passages)
+            for(size_t j=1;j<path.line.size();++j)
+            {
+                auto p=path.line[j-1],q=path.line[j];
+                Vec a{p.x,0,p.z},b{q.x,0,q.z};
+                Static.beam(a-up*6,b-up*6,76,12,bronze);
+                Static.beam(a+up*60,b+up*60,76,12,bronze);
+                Static.quad(a-front*38,b-front*38,b-front*38+up*60,a-front*38+up*60,carbon);
+            }
+    }
+    if(!c.jungle && !c.workshop)
+    {
     Garden Trees(422);
     auto trees=c.treeSprings;
     for(auto b:c.boxes) if(c.palmBox(b.x)) trees.push_back(b);
@@ -136,7 +174,6 @@ void AGaleMode::BuildHill()
         Model(Trees.trunks,false,PalmBark);
         Model(Trees.fronds,false,PalmLeaves);
     }
-    Mesh Static,bedrock;
     for(double origin:{1700.,8150.,9560.,14440.,17740.,21840.,25760.,28200.})
     {
         Mesh hamlet;
@@ -190,6 +227,19 @@ void AGaleMode::BuildHill()
         }
         Model(fence);
     }
+    }
+    for(auto ramp:c.kickers)
+        for(int j=0;j<3;++j)
+        {
+            Vec p{ramp.x-9.-j*9,-40,ramp.z-8.-j*4};
+            Static.beam(p,p+Vec{7,0,4},3,3,core);
+        }
+    for(auto v:c.vines)
+    {
+        Vec a{v.left,0,v.a},b{v.right,0,v.b};
+        Static.tube(a,b,2.4,2.4,leaf,9);
+        for(auto tip:{a,b}) Static.rim(tip,8,2,gold);
+    }
     for(auto slope:c.climbs)
     {
         // Keep the passage open on the camera side.
@@ -220,8 +270,8 @@ void AGaleMode::BuildHill()
         if(d.terrain())
         {
             Vec a{d.left,0,d.a},b{d.right,0,d.b};
-            bool approach=d.left>=11952 && d.right<=12400 && d.a<=64;
-            if(approach || d.bank() || (d.type==0 && d.radius>0))
+            bool approach=!c.workshop && d.left>=11952 && d.right<=12400 && d.a<=64;
+            if(approach || d.bank() || (d.type==0 && d.radius>0 && !c.workshop))
             {
                 double bottom=approach?-88.:d.a-d.depth();
                 // Use the collision curve at each edge, including the last
@@ -243,6 +293,21 @@ void AGaleMode::BuildHill()
                 }
                 continue;
             }
+            if(d.bend)
+            {
+                for(double u=d.left;u<d.right;u+=4)
+                {
+                    double v=std::min(u+4,d.right);
+                    Vec p{u,-38,d.height(u,0,0)},q{v,-38,d.height(v,0,0)},back{0,76,0},drop=up*d.depth();
+                    Static.quad(p,q,q+back,p+back,leaf);
+                    Static.quad(p-drop,q-drop,q,p,bark);
+                    Static.quad(p-up*5+front,q-up*5+front,q+front,p+front,leaf);
+                    Static.quad(p+back-drop,q+back-drop,q-drop,p-drop,bark);
+                    if(u==d.left)Static.quad(p+back-drop,p-drop,p,p+back,bark);
+                    if(v==d.right)Static.quad(q-drop,q+back-drop,q+back,q,bark);
+                }
+                continue;
+            }
             // Vertical end faces prevent seams or protruding corners on inclines.
             Vec side=front*38;
             auto layer=[&](double upper,double lower,Paint paint)
@@ -256,7 +321,7 @@ void AGaleMode::BuildHill()
                 Static.quad(q-side,q+side,r+side,r-side,paint);
             };
             bool cap=false;
-            for(auto l:c.loops) if(d.left==l.x-128 && d.right==l.x+128 && d.a==l.elevation+192) cap=true;
+            for(auto l:c.loops) if(d.left==l.x-128 && d.right==l.x+128 && d.a==l.elevation+2*l.radius) cap=true;
             if(cap) continue;
             layer(0,6,leaf);
             layer(6,10,Paint{0x426922});
@@ -289,12 +354,39 @@ void AGaleMode::BuildHill()
                 plank.box({0,0,-6},{w,82,7},Paint{0x486727});
                 plank.box({0,0,-2},{w,84,5},leaf);
             }
-            else if(d.type==1)
+            else if(d.type==1 || d.type==Gale::RopeBridge)
             {
+                if(d.type==Gale::RopeBridge)
+                    for(double y:{-34.,34.})
+                    {
+                        plank.tube({-8,y,15},{8,y,15},1,1,bronze);
+                        if(j%3==0) plank.tube({0,y,-9},{0,y,18},2,2,bark);
+                    }
                 plank.tube({0,-39,-8},{0,39,-8},8,8,Paint{0xb36229},14);
                 plank.tube({0,-40,-8},{0,-41,-8},5,5,gold);
             }
-            else if(d.type==7)
+            else if(d.type==Gale::FragileLip && d.radius!=0)
+            {
+                // Each falling slice shares its sloped top and underside with its neighbours.
+                double step=(d.b-d.a)/count;
+                auto thickness=[&](int index){
+                    double fraction=double(index)/count;
+                    return 12.+std::min(84.,count*9.)*(d.radius<0?1.-fraction:fraction);
+                };
+                auto layer=[&](double topL,double topR,double lowL,double lowR,Paint shade){
+                    Vec a{-8,-38,topL-step*.5},b{8,-38,topR+step*.5};
+                    Vec l{-8,-38,lowL-step*.5},r{8,-38,lowR+step*.5},back{0,76,0};
+                    plank.quad(l,r,b,a,shade);
+                    plank.quad(a,b,b+back,a+back,shade);
+                    plank.quad(l+back,r+back,r,l,shade);
+                    plank.quad(l,a,a+back,l+back,shade);
+                    plank.quad(r+back,b+back,b,r,shade);
+                    plank.quad(r+back,l+back,a+back,b+back,shade);
+                };
+                layer(0,0,-5,-5,leaf);
+                layer(-5,-5,-thickness(j),-thickness(j+1),Paint{j%2?0x9f4b24u:0xd78033u});
+            }
+            else if(d.type==7 || d.type==Gale::FragileLip)
             {
                 // Six independent cliff slices. A recessed foot and alternating
                 // stone courses keep the overhang readable from the side.
@@ -323,6 +415,10 @@ void AGaleMode::BuildHill()
             {
                 plank.box({0,0,-8},{16,72,16},bark);
                 plank.box({0,-36,-8},{15,2,14},j%2 ? Paint{0xd57732} : Paint{0xa04720});
+            }
+            else if(d.type>=Gale::Lift)
+            {
+#include "IslandPlank.inl"
             }
             else if(d.type==10)
             {
@@ -368,11 +464,24 @@ void AGaleMode::BuildHill()
         Static.box({s.x+4,0,s.z+15},{10,52,28},ruby);
         Static.box({s.x-1,0,s.z+15},{3,54,23},ivory);
     }
+    if(c.goalMode>=2)
+    {
+        Mesh pole;
+        pole.tube({},{0,0,104},3.6,2.4,ivory);
+        pole.tube({},{0,0,9},12,8,gold);
+        pole.oval({0,0,106},{5,5,5},mint);
+        for(int i=0;i<6;++i)for(int j=0;j<4;++j)
+            pole.box({5.+8*i,0,72.+j*8},{8,4,8},(i+j)%2?ivory:carbon);
+        StudioPole=Model(pole);
+        StudioPole->SetRelativeLocation(HillPos(c.goal.x,c.goal.z));
+        if(c.goalMode==3)StudioBoss=c.fireBoss?Model(fireBreather()):BuildShip();
+    }
     for(size_t i=0;i<c.pads.size();++i)
     {
         Vec foot{c.pads[i],0,c.springZ[i]-8};
-        Static.tube(foot-up*2,foot+up*2,15,15,steel,20);
+        if(!c.padAngle(i))Static.tube(foot-up*2,foot+up*2,15,15,steel,20);
         Mesh head;
+        if(c.padAngle(i))head.tube(up*(-2),up*2,15,15,steel,20);
         auto coil=[](double t){return Vec{8*std::cos(3*Gale::tau*t),8*std::sin(3*Gale::tau*t),2+9*t};};
         for(int j=0;j<48;++j) head.beam(coil(j/48.),coil((j+1)/48.),2,2,alloy);
         head.tube(up*10,up*16,16,16,c.springPower[i]==16 ? ruby : gold,24);
@@ -380,7 +489,7 @@ void AGaleMode::BuildHill()
         SpringHeads.Add(Model(head));
     }
     // Tall flower clusters at the bank and the high steps in recording 1.
-    for(double x:{1712.,2119.,3018.,3276.,13888.})
+    if(!c.jungle) for(double x:{1712.,2119.,3018.,3276.,13888.})
     {
         Vec p{x,28,x==13888 ? 0. : c.ground(x)};
         Static.tube(p,p+up*60,2,1.4,jade);
@@ -406,6 +515,35 @@ void AGaleMode::BuildHill()
                 if(h>10) Static.box({l.x+sign*offset,4,top-(10+h)*.5},{4,62,h-10},bark);
             }
     }
+    for(auto s:c.ceilingSpikes)
+    {
+        Static.box({s.x,0,s.z-1},{46,60,4},carbon);
+        for(int i=-1;i<=1;++i)for(int j=-1;j<=1;++j)
+            Static.tube({s.x+15*i,18.*j,s.z-2},{s.x+15*i,18.*j,s.z-32},7,.2,ivory);
+    }
+    if(!c.pools.empty())
+    {
+        auto* poolMaterial=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/CoastArt/M_IslandPool.M_IslandPool"));
+        for(auto zone:c.pools)
+        {
+#include "StudioPond.inl"
+            Mesh sheet;
+            sheet.mapped=true;
+            sheet.quad({zone.left,-54,zone.bottom},{zone.right,-54,zone.bottom},
+                       {zone.right,-54,zone.surface},{zone.left,-54,zone.surface},foam);
+            for(auto& vertex:sheet.vertices){
+                vertex.u=(vertex.p.x-zone.left)/64.;
+                vertex.v=(zone.surface-vertex.p.z)/64.;
+            }
+            int top=int(sheet.vertices.size());
+            sheet.quad({zone.left,-54,level},{zone.right,-54,level},{zone.right,33,level},{zone.left,33,level},foam);
+            for(int k=top;k<int(sheet.vertices.size());++k){
+                auto& v=sheet.vertices[k];v.u=(v.p.x-zone.left)/64.;v.v=.1+(v.p.y+54)/92.;
+            }
+            if(poolMaterial)Model(sheet,false,poolMaterial)->SetCastShadow(false);
+            Static.box({(zone.left+zone.right)*.5,-54,zone.surface},{zone.right-zone.left,2,1.5},foam);
+        }
+    }
     for(auto s:c.spikes)
     {
         double base=s.z-16;
@@ -418,6 +556,8 @@ void AGaleMode::BuildHill()
     if(!bedrock.indices.empty()) Model(bedrock,false,rock);
     // Act 1: the two offset shelves share a rock spine. Keep it behind
     // the playable plane and leave both crumbling ends unsupported.
+    if(!c.jungle && !c.workshop)
+    {
     Mesh bluff;
     auto terrace=[&](double left,double rightEdge,double low,double high)
     {
@@ -460,6 +600,7 @@ void AGaleMode::BuildHill()
     bounce->SetAttenuationRadius(1320);
     bounce->SetCastShadows(false);
     bounce->RegisterComponent();
+    }
     // A recessed lip and two banks frame the water behind each bridge.
     // These are scenery only, so the lower lane remains continuous.
     Mesh banks;
@@ -637,6 +778,15 @@ void AGaleMode::BuildHill()
             box.box({1,-18,-6},{18,2,2},chalk);
             box.box({-3,-18,2},{7,2,5},chalk);
             break;
+        case 7:
+            box.tube({-3,-16,-7},{3,-16,10},7,.2,red);
+            break;
+        case 8:
+            box.beam({5,-16,9},{-4,-16,0},4,3,gold);
+            box.beam({4,-16,0},{-5,-16,-9},4,3,gold);
+            box.box({0,-16,0},{10,2,3},gold);
+            break;
+        case 9:
         case 4:
             box.rim({0,-16,0},8,1.5,Paint{0x39cfff},20);
             box.oval({-3,-16,4},{2,1,2},chalk);
@@ -657,13 +807,37 @@ void AGaleMode::BuildHill()
     Mesh pellet;
     pellet.oval({},{6,6,6},red);
     for(int j=0;j<24;++j) Bullets.Add(Model(pellet));
+    if(c.jungle)
+    {
+        Mesh nut;
+        nut.oval({},{7,6,7},Paint{0x823b19},12,8);
+        for(double s:{-1.,1.}) nut.oval({s*2,-5,2},{1.4,1.2,1.4},carbon);
+        nut.tube({0,0,6},{3,0,9},2,1,jade);
+        for(int i=0;i<Bullets.Num();++i) Nuts.Add(Model(nut));
+    }
     Boss.Add(BuildShip());
     Mesh ball,chain;
     ball.oval({},{20,20,20},steel,24,16);
     ball.rim({0,-14,0},14,2,copper);
     chain.rim({},4,1.8,steel,12,6);
-    Boss.Add(Model(ball));
-    for(int j=0;j<5;++j) Boss.Add(Model(chain));
+    if(c.jungle)
+    {
+        Boss.Add(Model(fireBreather()));
+        Mesh blimp;
+        blimp.oval({},{280,66,79},steel,36,16);
+        blimp.oval({0,-22,-57},{150,43,35},carbon,24,12);
+        for(int j=-5;j<=5;++j) blimp.box({j*22.,-66,-56},{13,3,7},gold);
+        for(double side:{-1.,1.})
+        {
+            blimp.tube({side*143,0,-39},{side*143,0,-91},35,22,ruby,18);
+            blimp.tube({side*143,0,-91},{side*143,0,-102},20,16,steel,18);
+        }
+        Boss.Add(Model(blimp));
+        auto drones=fireBreather();
+        for(int j=0;j<6;++j) Boss.Add(Model(drones));
+    }
+    else Boss.Add(Model(ball));
+    if(!c.jungle) for(int j=0;j<5;++j) Boss.Add(Model(chain));
     Lantern=NewObject<UPointLightComponent>(Stage.Get());
     Lantern->SetupAttachment(Stage->GetRootComponent());
     Lantern->SetMobility(EComponentMobility::Movable);
@@ -736,6 +910,18 @@ void AGaleMode::PresentHill(FVector Feet,double Pitch,double Time,bool Show)
             }
             auto* part=Planks[k++].Get();
             int age=Run.fallTime(i,px);
+            if(d.type==Gale::FlipStep)
+            {
+                part->SetRelativeRotation(FRotator(0,0,d.flip(Run.ticks)*90));
+                pz=d.a;age=-1;
+            }
+            if(c.jungle && d.type==1 && std::abs(d.left-c.bridgeX)<90 && Run.bridgeLost())
+            {
+                age=std::max(0,Run.arenaTime-204-j*2);
+                pz=d.a-.16*age*age;
+                part->SetRelativeRotation(FRotator(age*6.,0,0));
+            }
+            else if(c.jungle && d.type==1) part->SetRelativeRotation(FRotator::ZeroRotator);
             part->SetVisibility(age<82);
             if(d.type==9)
             {
@@ -754,11 +940,44 @@ void AGaleMode::PresentHill(FVector Feet,double Pitch,double Time,bool Show)
                 Planks[k++]->SetRelativeLocationAndRotation(HillPos(at,d.a-8),FRotator(FMath::RadiansToDegrees(d.angle(frame)),0,0));
         }
     }
+    if(c.jungle)
+    {
+        if(Pool) Pool->SetRelativeLocation(HillPos(0,-290*Run.drainage()));
+        int n=0;
+        for(size_t j=0;j<c.largeRings.size();++j)
+        {
+            auto* ring=Features[n++].Get();
+            ring->SetVisibility(!(Run.megaMask&(1u<<j)));
+            ring->SetRelativeRotation(FRotator(0,36*std::sin(Time*3),0));
+        }
+        Features[n++]->SetVisibility(c.springMonitor>=0 && Run.opened[c.springMonitor]!=0);
+        Features[n++]->SetVisibility(!c.goalMode && Run.goalVisible());
+        for(auto p:c.switches)
+            Features[n++]->SetRelativeLocation(HillPos(p.x,p.z-(Run.drainTick>=0?6:0)));
+        for(size_t j=0;j<c.swings.size();++j)
+            Features[n++]->SetRelativeRotation(FRotator(FMath::RadiansToDegrees(Run.swingAngle(j)),0,0));
+    }
+    else if(c.workshop)
+    {
+        int n=0;
+        for(size_t j=0;j<c.largeRings.size();++j)
+            Features[n++]->SetVisibility(!(Run.megaMask&(1u<<j)));
+        for(size_t j=0;j<c.swings.size();++j)
+            Features[n++]->SetRelativeRotation(FRotator(FMath::RadiansToDegrees(Run.swingAngle(j)),0,0));
+    }
+    if(StudioPole)StudioPole->SetVisibility(Run.poleReady());
+    if(StudioBoss)
+    {
+        auto body=Run.guardian();
+        StudioBoss->SetVisibility(Run.guardianFall<45 && Run.guardianDelay%6<4);
+        StudioBoss->SetRelativeLocation(HillPos(body.x,body.z));
+    }
     for(int i=0;i<SpringHeads.Num();++i)
     {
         double t=Run.ticks-Run.springTick;
         double extension=i==Run.springIndex ? std::max(0.,1.-std::abs(t-4.)/7.) : 0.;
-        SpringHeads[i]->SetRelativeLocation(HillPos(c.pads[i],c.springZ[i]-8));
+        double angle=c.padAngle(i);
+        SpringHeads[i]->SetRelativeLocationAndRotation(HillPos(c.pads[i],c.springZ[i]+(angle?10:-8)),FRotator(-FMath::RadiansToDegrees(angle),0,0));
         SpringHeads[i]->SetRelativeScale3D(FVector(1,1,1+extension));
     }
     for(int i=0;i<Props.Num();++i)
@@ -770,14 +989,49 @@ void AGaleMode::PresentHill(FVector Feet,double Pitch,double Time,bool Show)
     for(int i=0;i<Bullets.Num();++i)
     {
         bool active=i<int(Run.shots.size()) && !Run.shots[i].delay;
-        Bullets[i]->SetVisibility(active);
-        if(active) Bullets[i]->SetRelativeLocation(HillPos(Run.shots[i].p.x,Run.shots[i].p.z));
+        bool coconut=c.jungle && active && Run.shots[i].owner==-5;
+        if(c.jungle) Nuts[i]->SetVisibility(coconut);
+        Bullets[i]->SetVisibility(active && !coconut);
+        if(active)
+        {
+            auto q=Run.shots[i];
+            if(coconut)
+            {
+                Nuts[i]->SetRelativeLocationAndRotation(HillPos(q.p.x,q.p.z),FRotator(q.life*9.,0,0));
+                continue;
+            }
+            Bullets[i]->SetRelativeLocation(HillPos(q.p.x,q.p.z));
+            Bullets[i]->SetRelativeScale3D(FVector(q.owner==-2?2.45:q.owner==-3?1.7:1.));
+        }
     }
     for(int i=0;i<Boss.Num();++i)
     {
+        if(c.jungle)
+        {
+            if(i>=3)
+            {
+                double offset=std::fmod(Time*166+(i-3)*207,1242.);
+                Boss[i]->SetVisibility(Run.raidEnd>=0 && Run.ticks-Run.raidEnd<150);
+                Boss[i]->SetRelativeLocation(HillPos(c.beacon+621-offset,c.ground(c.beacon)+189+(i%3)*49,-285-84*(i%3)));
+                continue;
+            }
+            bool raid=i==1 && (Run.raid() || (Run.raidEnd>=0 && Run.ticks-Run.raidEnd<80)) && Run.raidDelay%6<4;
+            bool bomber=i==2 && Run.bombing();
+            bool fight=i<2 && Run.arenaTime && (i==1)==Run.mini() && (!Run.behindWater() || !Run.health) && Run.defeat<180 && (!Run.health || Run.hitDelay%6<4);
+            Boss[i]->SetVisibility(raid || bomber || fight);
+            auto at=Run.craft();
+            if(raid) at=Run.raider();
+            if(bomber) at={Run.x, c.ground(Run.x)+164};
+            if(i==1) Boss[i]->SetRelativeScale3D(FVector(raid?1:Run.fireSide(),1,1));
+            double depth=0;
+            if(raid || bomber) depth=-46;
+            else if(!i && Run.health) depth=-120*std::clamp(std::max(24-Run.waterPhase(),Run.waterPhase()-136)/24.,0.,1.);
+            Boss[i]->SetRelativeLocation(HillPos(at.x,at.z,depth));
+            continue;
+        }
         bool ship=i==0;
         bool show=ship ? Run.arenaTime && Run.defeat<350 && (!Run.health || Run.hitDelay%6<4)
-                       : Run.arenaTime>280 && Run.health>0;
+                       : !c.jungle && Run.arenaTime>280 && Run.health>0;
         Boss[i]->SetVisibility(show);
         auto p=ship ? Run.craft() : Run.chainPoint(i==1?96:(i-2)*16);
         Boss[i]->SetRelativeLocation(HillPos(p.x,p.z));

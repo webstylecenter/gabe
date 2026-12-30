@@ -5,7 +5,7 @@ namespace Gale
 {
 struct Input { int direction=0; bool down=false,jump=false,pressed=false; };
 struct Drop { double x=0,z=0,vx=0,vz=0; int ttl=0; };
-enum class Cue { Jump, Hit, Boost, Ring, Crash, Lap, Save, Goal };
+enum class Cue { Jump, Hit, Boost, Ring, Crash, Lap, Save, Goal, Splash };
 struct Event { Cue cue; Point where; };
 
 struct Run
@@ -34,6 +34,16 @@ struct Run
         *this=Run{};
         map=std::move(saved);
         z=map.ground(0);
+        if(map.testStart)
+        {
+            x=respawn=map.spawn.x;z=respawnZ=map.spawn.z;grounded=false;
+            if(map.jungle)
+            {
+                miniCleared=x>=map.second;
+                if(x>map.beacon+180) raidEnd=0;
+                chase=int(std::clamp((x-map.runway())/5.73,0.,1800.));
+            }
+        }
         taken.resize(map.trail.size());
         trigger.assign(map.decks.size(),-1);
         bump.assign(map.boxes.size(),-1);
@@ -60,6 +70,7 @@ struct Run
     void damage()
     {
         if(invincible) return;
+        wallRun=0;swing=passageIndex=vineIndex=-1; element=0; airSkill=false;
         events.push_back({Cue::Hit,center()});
         if(barrier) {barrier=false;shield=120;stun=25;grounded=attack=rolling=false;support=loop=-1;vx=vx<0?2:-2;vz=4;return;}
         support=chuteIndex=-1;
@@ -68,6 +79,7 @@ struct Run
         if(!rings)
         {
             if(--lives==0) { restart(); return; }
+            pitCleared=false;chase=map.jungle && respawn>map.runway()?1800:0;raidTime=raidHits=raidDelay=0;
             x=respawn ? respawn : checkpoint ? map.beacon : 0;
             std::fill(taken.begin(),taken.end(),0);
             std::fill(trigger.begin(),trigger.end(),-1);
@@ -281,7 +293,10 @@ struct Run
         if(shoes) --shoes;
         if(cooldown) --cooldown;
         if(stun) { --stun; in={}; }
+        bool wet=submerged();
         move(in);
+        if((map.jungle || !map.pools.empty()) && passageIndex<0 && wet!=submerged() && waterAt(x)>-9999)
+            events.push_back({Cue::Splash,{x,waterAt(x)}});
         Point p=center();
         if(map.hill()) { encounters(p); if(chuteIndex>=0 || !ticks) return; p=center(); }
         if(!checkpoint && x>=map.beacon)
@@ -290,16 +305,21 @@ struct Run
             if(map.hill() && respawn<map.beacon) { respawn=map.beacon; respawnZ=map.ground(respawn); }
             events.push_back({Cue::Save,p});
         }
-        auto it=std::lower_bound(map.trail.begin(),map.trail.end(),p.x-24,
+        auto it=std::lower_bound(map.trail.begin(),map.trail.end(),p.x-(element==8?92:24),
             [](Point a,double at){return a.x<at;});
-        for(;it!=map.trail.end() && it->x<=p.x+24;++it)
+        for(;it!=map.trail.end() && it->x<=p.x+(element==8?92:24);++it)
         {
             auto i=it-map.trail.begin();
+            if(element==8 && !taken[i] && std::hypot(p.x-it->x,p.z-it->z)<92)
+            {
+                taken[i]=1; ++rings; events.push_back({Cue::Ring,*it}); continue;
+            }
             if(taken[i] || (map.hill() ? !touches(*it,6,6) : std::hypot(p.x-it->x,p.z-it->z)>=24)) continue;
             taken[i]=1;
             ++rings;
             events.push_back({Cue::Ring,*it});
         }
+        if(passageIndex>=0) return;
         for(auto& d:drops)
         {
             if(!d.ttl) continue;
@@ -307,7 +327,7 @@ struct Run
             d.x+=d.vx;
             d.z+=d.vz;
             d.vz-=.12;
-            double floor=map.ground(d.x)+8;
+            double floor=map.lane(d.x,d.z)+8;
             if(d.z<floor) { d.z=floor; d.vz=std::abs(d.vz)*.74; }
             if(d.ttl<220 && std::hypot(p.x-d.x,p.z-d.z)<22)
             {
@@ -324,6 +344,11 @@ struct Run
                && patrols[i].reveal()<1) continue;
             Point g=guard(i);
             if(map.hill() ? !hitsFoe(i) : std::hypot(p.x-g.x,p.z-g.z)>=30) continue;
+            if(map.jungle && map.foes[i].kind==Kind::Electric && (x-g.x)*patrols[i].direction<9)
+            {
+                if(!shield) {damage();return;}
+                continue;
+            }
             if(attack || rolling || charge>0 || invincible)
             {
                 dead[i]=1;
@@ -337,7 +362,7 @@ struct Run
             }
             else if(!shield) { damage(); return; }
         }
-        if(x>=map.finish && (!map.hill() || !health))
+        if(map.goalMode ? (poleReady() && std::abs(x-map.goal.x)<18 && z>=map.goal.z-32 && z<=map.goal.z+96) : map.jungle ? (goalVisible() && std::abs(x-map.finish)<25 && grounded && std::abs(z-map.ground(map.finish))<6) : (x>=map.finish && (!map.hill() || map.workshop || !health)))
         {
             won=true;
             score+=100*rings+(map.hill()?timeBonus(ticks):std::max(0,6000-50*(ticks/60)));

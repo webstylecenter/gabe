@@ -1,7 +1,7 @@
 // Exercise file conversion and validation independently of browser rendering.
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
-const html=fs.readFileSync('Baaneditor.html','utf8');
+const html=fs.readFileSync('ClassicLevelEditor.html','utf8');
 const script=html.split('<script>')[1].split('</script>')[0];
 const logic=script.slice(script.indexOf('const templates='),script.indexOf('function size('));
 const run=new Function('assert','fs',logic+`

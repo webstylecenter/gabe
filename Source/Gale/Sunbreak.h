@@ -12,14 +12,24 @@ constexpr double tau=6.283185307179586;
 struct Point { double x=0, z=0; };
 struct Shelf { double left, right, z; };
 struct Loop { double x, radius, elevation=0; };
-enum class Kind { Crab, Wasp, Fish, Crawler, Ambush, Missile };
-struct Foe { Kind kind; double z; int direction=-1; };
+enum class Kind { Crab, Wasp, Fish, Crawler, Ambush, Missile, Electric, Bloom, Monkey };
+struct Foe { Kind kind; double z; int direction=-1, motion=0; double range=0,speed=1; };
+enum IslandDeck { Lift=16, LogStream, StepRock, DiveRock, RollFloor, RopeBridge,
+    FloodGate, FlipStep, MistStone, Ceiling, DashGate, PitStone, FragileLip, Shuttle };
 struct Deck
 {
     double left,right,a,b;
     int type; // 0 terrain, 1 bridge, 2 lift, 3 shuttle, 4 stone, 5 drop,
               // 6 pendulum, 7 collapsing lip, 8 spike drum, 9 wall, 10 rock, 11 pass-through turf
-    double radius=0; // Pendulum length, or initial drum phase
+    double radius=0,cycleTicks=240,bend=0; // Pendulum length, or initial drum phase
+    int phase(int tick,int period) const {return ((tick-int(radius))%period+period)%period;}
+    double flip(int tick) const {return std::clamp((30.-std::abs(phase(tick,120)-60))/10.,0.,1.);}
+    bool present(int tick) const
+    {
+        if(type==FlipStep) return flip(tick)<.6;
+        if(type==MistStone) return phase(tick,600)<300;
+        return true;
+    }
     int spikePhase(int tick) const { return (tick/8+int(radius))%8; }
     // A concave bank has a flat underside over the independent low route.
     bool descent() const { return type==15; }
@@ -27,8 +37,8 @@ struct Deck
     bool terrain() const { return type==0 || type==11 || bank(); }
     // 12 is a piston extending underground, 13 is a fixed stone pier.
     bool pier() const { return type==12 || type==13; }
-    bool solid() const { return type==0 || bank() || (type>=8 && type<=10) || pier(); }
-    int pieces() const { return type==1 || type==7 ? int((right-left)/16) : type==9 ? int((right-left)/4) : 1; }
+    bool solid() const { return type==Ceiling || type==FloodGate || type==DashGate || type==StepRock || type==DiveRock || type==PitStone || type==0 || bank() || (type>=8 && type<=10) || pier(); }
+    int pieces() const { return type==1 || type==7 || type==RopeBridge || type==FragileLip ? int((right-left)/16) : type==9 ? int((right-left)/4) : 1; }
     double oscillation(double tick) const
     {
         double f=std::fmod(tick,256.);
@@ -40,10 +50,13 @@ struct Deck
     double angle(double tick) const { return tau*.25*std::cos(tick*.032); }
     double shift(double tick) const
     {
+        if(type==Shuttle) return radius*(.5-.5*std::cos(tau*tick/cycleTicks));
         if(type==6) return radius*std::sin(angle(tick));
         return type==3 ? oscillation(tick) : 0.;
     }
-    double depth() const { return (type==0 || bank()) && radius>0 ? radius : pier() ? 224 : type==9 ? 64 : type==0 || type>=7 ? 32 : type==1 ? 16 : 21; }
+    double depth() const {
+        if(type==Ceiling || type==StepRock || type==DiveRock || type==FloodGate || type==DashGate || type==PitStone) return radius;
+        return (type==0 || bank()) && radius>0 ? radius : pier() ? 224 : type==9 ? 64 : type==0 || type>=7 ? 32 : type==1 ? 16 : 21; }
     double underside(double top) const { return (bank()?a:top)-depth(); }
     double height(double x,double tick,double load) const
     {
@@ -66,10 +79,14 @@ struct Deck
             double t=std::clamp((x-base)/(right-base),0.,1.);
             return b*std::pow(t,5);
         }
+        if(type==Shuttle) return a+(b-a)*(.5-.5*std::cos(tau*tick/cycleTicks));
+        if(type==Lift) return a+(b-a)*(.5-.5*std::cos(tau*(tick+radius)/256.));
+        if(type==LogStream) return a-(a-b)*phase(int(tick),480)/480.;
+        if(type==RopeBridge) return a-(9+load)*4*u*(1-u);
         if(type==6) return a-radius*std::cos(angle(tick));
         if(type==2 || type==12) return a+oscillation(tick)*(type==12?.5:1);
         if(type==1) return a-load*4*u*(1-u);
-        return a+(b-a)*u;
+        return a+(b-a)*u+4*bend*u*(1-u);
     }
 };
 struct Fall
@@ -87,10 +104,100 @@ struct Course
     std::vector<Shelf> shelves;
     std::vector<Loop> loops;
     std::vector<Point> launches;
+    struct Kicker { double x,z,power; };
+    std::vector<Kicker> kickers;
     std::vector<Fall> falls;
     std::vector<double> pads, boosts, guards;
 
     double second=0;
+    bool jungle=false,workshop=false,testStart=false;
+    // Scenery is independent of the original island's scripted events.
+    int environment=0;
+    bool forest() const {return jungle || environment!=0;}
+    bool scorched(double at) const {return environment==2 || (!environment && jungle && at>=beacon);}
+    Point spawn;
+    std::vector<Deck> vines;
+    struct Passage
+    {
+        std::vector<Point> line; // feet sampled along the inside of the trunk
+        std::vector<double> distance;
+        bool spiral=false;
+        Point sample(double s) const
+        {
+            if(s<=0) return line.front();
+            if(s>=distance.back()) return line.back();
+            size_t i=std::upper_bound(distance.begin(),distance.end(),s)-distance.begin();
+            double t=(s-distance[i-1])/(distance[i]-distance[i-1]);
+            auto a=line[i-1],b=line[i];
+            return {a.x+(b.x-a.x)*t,a.z+(b.z-a.z)*t};
+        }
+    };
+    std::vector<Passage> passages;
+    double bridgeX=0;
+    std::vector<Point> swings,largeRings,switches;
+    int springMonitor=-1;
+    static constexpr double drainLeft=16992,drainRight=17936;
+    struct WaterZone {double left,right,surface,bottom;};
+    std::vector<WaterZone> pools;
+    std::vector<Point> ceilingSpikes;
+    bool fireBoss=false;
+    double waterLevel(double at,double drained) const
+    {
+        if(!jungle) return -9999;
+        if(at>=4420 && at<4950) return -226;
+        if(at>=8624 && at<9060) return -299;
+        if(at>=13016 && at<20880)
+            return at>=drainLeft && at<drainRight ? -440-290*drained : -440;
+        return -9999;
+    }
+    double runway() const {return bridgeX-10640;}
+    bool pit(double at) const {return jungle && ((at>=5360 && at<5472) || (at>=7920 && at<8032));}
+    bool insidePassage(double at) const
+    {
+        for(auto& path:passages)
+            if(at>path.line.front().x && at<path.line.back().x) return true;
+        return false;
+    }
+    bool openSpan(double at) const
+    {
+        return (workshop && insidePassage(at)) || (jungle && (pit(at) || (at>=7824 && at<7920) || insidePassage(at) || std::abs(at-bridgeX)<80 || at>finish+128));
+    }
+    struct Cavern {
+        double left,width,base,rise,clearance,bend;
+        double taper=0;
+        double headroom(double at) const {return clearance+taper*std::clamp((at-left)/width,0.,1.);}
+        double height(double at) const {
+            double u=std::clamp((at-left)/width,0.,1.);
+            return base+rise*u+4*bend*u*(1-u);
+        }
+        bool spans(double at) const {return left<=at && at<=left+width;}
+    };
+    struct Decoration {double x,z,width,height;int kind,layer;bool mounted=false;};
+    // 0 legacy course, 1 open build, 2 finish pole, 3 boss with a pole reward.
+    int goalMode=0,goalHits=6;
+    Point goal;
+    std::vector<double> padAngles;
+    double padAngle(size_t i) const {return i<padAngles.size()?padAngles[i]:0;}
+    std::vector<Cavern> caves;
+    std::vector<Decoration> decorations;
+    bool carved(double at) const {
+        for(auto& cave:caves) if(cave.spans(at))return true;
+        return false;
+    }
+    const Cavern* corridor(double at,double feet) const {
+        const Cavern* best=nullptr;
+        double top=ground(at);
+        for(auto& cave:caves) if(cave.spans(at)) {
+            double bottom=cave.height(at),roof=bottom+cave.headroom(at);
+            if(bottom>top+.01 || (roof<top && feet>=roof) || feet<bottom-32)continue;
+            if(!best || bottom>best->height(at))best=&cave;
+        }
+        return best;
+    }
+    double lane(double at,double feet) const {
+        if(auto* cave=corridor(at,feet))return cave->height(at);
+        return ground(at);
+    }
     std::vector<Deck> decks;
     std::vector<Shelf> tunnels;
     std::vector<Foe> foes;

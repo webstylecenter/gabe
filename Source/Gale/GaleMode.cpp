@@ -1,5 +1,6 @@
 #include "GaleMode.h"
 #include "Hill.h"
+#include "Atelier.h"
 #include "Components/AudioComponent.h"
 #include "Kismet/GameplayStatics.h"
 #include "Sound/SoundWaveProcedural.h"
@@ -204,7 +205,7 @@ void AGaleMode::BeginPlay()
     FParse::Value(FCommandLine::Get(),TEXT("GaleLevel="),StartSlot);
 #endif
     Flashes=!FParse::Param(FCommandLine::Get(),TEXT("NoLightning"));
-    LoadTrack(StartSlot==5 ? 5 : FMath::Clamp(StartSlot,1,4)-1);
+    LoadTrack(StartSlot==6 ? 6 : StartSlot==5 ? 5 : FMath::Clamp(StartSlot,1,4)-1);
     if(!Surface || !Tide) Notice(TEXT("Missing materials. Check Output Log > LogPython."));
 }
 
@@ -217,7 +218,23 @@ void AGaleMode::Notice(const FString& Text)
 void AGaleMode::LoadTrack(int32 Slot)
 {
     Gale::Course Course;
-    if(Slot==5)
+    if(Slot==6)
+    {
+        FString Layout;
+        auto Path=FPaths::ProjectSavedDir()/TEXT("Courses/Atelier.track");
+#if WITH_EDITOR
+        if(FParse::Param(FCommandLine::Get(),TEXT("GaleStudioPreview")))
+            Path=FPaths::ProjectIntermediateDir()/TEXT("Checks/Layers.track");
+#endif
+        if(!FFileHelper::LoadFileToString(Layout,*Path) || !Gale::atelier(TCHAR_TO_UTF8(*Layout),Course))
+        {
+            if(!Stage) LoadTrack(0);
+            Notice(TEXT("Studio: publish a valid layout first"));
+            return;
+        }
+    }
+    else if(Slot==1) Course=Gale::jungleCourse();
+    else if(Slot==5)
     {
         Course=Gale::hillside();
         if(Course.profile.empty()) { LoadTrack(0); return; }
@@ -241,7 +258,7 @@ void AGaleMode::LoadTrack(int32 Slot)
     }
     }
     Active=Slot;
-    Climate=Slot>=4 ? 0 : Slot;
+    Climate=Course.jungle || Slot>=4 ? 0 : Slot;
     if(Stage) Stage->Destroy();
     Stage=GetWorld()->SpawnActor<AActor>();
     auto* Root=NewObject<USceneComponent>(Stage.Get());
@@ -261,6 +278,21 @@ void AGaleMode::LoadTrack(int32 Slot)
     {
         Run.x=std::clamp(double(ReviewX),0.,double(Run.map.finish));
         Run.z=Run.map.ground(Run.x);
+        if(Run.map.jungle)
+        {
+            Run.miniCleared=Run.x>=Run.map.second;
+            if(Run.x>Run.map.beacon+180) Run.raidEnd=0;
+            Run.chase=int(std::clamp((Run.x-Run.map.runway())/5.73,0.,1800.));
+            for(size_t I=0;I<Run.map.passages.size();++I)
+            {
+                auto& Path=Run.map.passages[I];
+                if(Run.x<Path.line.front().x || Run.x>=Path.line.back().x) continue;
+                Run.passageIndex=int(I);
+                for(size_t J=0;J<Path.line.size();++J)
+                    if(Path.line[J].x>=Run.x) {Run.travelled=Path.distance[J];break;}
+                Run.vx=9;Run.rolling=true;Run.ridePassage();
+            }
+        }
         int32 ReviewSteps=0;
         int32 ReviewAct=0;
         if(FParse::Value(FCommandLine::Get(),TEXT("GaleReplay="),ReviewAct) && ReviewAct>=1 && ReviewAct<=5)
@@ -390,7 +422,51 @@ void AGaleMode::DressCoast(const Gale::Art::Garden& Vista)
     FRandomStream Stream(5187);
     auto Jitter=[&](double A,double B){ return A+(B-A)*Stream.FRand(); };
     auto& Course=Run.map;
-    if(Course.hill())
+    for(const auto& Prop:Course.decorations)
+    {
+        if(Prop.kind==2) continue;
+        double Depth=Prop.layer>0?86.:-104.;
+        if(Prop.kind==1)
+        {
+            Place(Fern+1,At(Prop.x,Prop.z+Prop.height*.48,Depth),V(Prop.width,48,Prop.height),R(0,0,0));
+            Place(Fern+3,At(Prop.x,Prop.z+Prop.height*.32,Depth+8),V(Prop.width*.86,40,Prop.height*.68),R(0,180,0));
+        }
+        else for(int I=-2;I<=2;++I)
+        {
+            double Height=Prop.height*(1-.09*I*I);
+            Place(Stone+I+2,At(Prop.x+Prop.width*.17*I,Prop.z+Height*.47,Depth),
+                V(Prop.width*.37,55,Height),R(0,0,0));
+        }
+    }
+    for(const auto& Cave:Course.caves)
+        for(double X=Cave.left+24;X<Cave.left+Cave.width;X+=48)
+        {
+            double Floor=Cave.height(X);
+            if(Floor+Cave.headroom(X)<Course.ground(X))
+                Place(Stone+int(std::abs(X)/48)%6,At(X,Floor+Cave.headroom(X)*.5,-142),
+                    V(95,42,Cave.headroom(X)*1.35),R(0,0,0));
+        }
+    if(Course.forest())
+    {
+        for(double X=-460;X<Course.finish+512;X+=Jitter(34,83))
+        {
+            if(Course.carved(X) || Course.openSpan(X) || (Course.jungle && (std::abs(X-6496)<170 || std::abs(X-Course.bridgeX)<380 || std::abs(X-(Course.second-256))<244))) continue;
+            double Z=Course.ground(X);
+            bool Ash=Course.scorched(X);
+            double H=Jitter(55,205);
+            Place(Stone+Stream.RandRange(0,5),At(X,Z-38,-Jitter(140,310)),V(H,H,H),R(0,Jitter(0,360),0));
+            if(!Ash)
+            {
+                H=Jitter(38,118);
+                Place(Fern+Stream.RandRange(0,3),At(X,Z+H*.28,-85),V(H*1.4,H,H),R(0,Jitter(0,360),0));
+            }
+        }
+        for(double X=-384;X<(Course.environment?Course.finish+384:Course.beacon);X+=Jitter(3,8))
+            if(!Course.scorched(X) && !Course.carved(X)) Place(Turf+Stream.RandRange(0,3),At(X,Course.ground(X)+2,-27),V(14,14,Jitter(7,15)),R(0,Jitter(0,360),0));
+    }
+    else
+    {
+    if(Course.hill() && !Course.workshop)
     {
         // Keep this outcrop independent of the random seed for the coastline.
         FRandomStream Crag(3760);
@@ -421,7 +497,7 @@ void AGaleMode::DressCoast(const Gale::Art::Garden& Vista)
     }
     for(double X=-420;X<Course.finish+420;X+=Jitter(42,95))
     {
-        if(Course.covered(X) || Course.byFalls(X,24)) continue;
+        if(Course.carved(X) || Course.covered(X) || Course.byFalls(X,24)) continue;
         double Ground=Course.ground(X);
         double W=Jitter(35,97),H=Jitter(25,57);
         Place(Stone+Stream.RandRange(0,5),At(X,Ground-32-H*.55,44),
@@ -438,7 +514,7 @@ void AGaleMode::DressCoast(const Gale::Art::Garden& Vista)
     }
     for(double X=-400;Climate!=3 && X<Course.finish+400;X+=Jitter(1.1,2.4))
     {
-        if(Course.covered(X)) continue;
+        if(Course.carved(X) || Course.covered(X)) continue;
         double H=Jitter(6,14);
         double Slope=FMath::RadiansToDegrees(std::atan((Course.ground(X+2)-Course.ground(X-2))*.25));
         Place(Turf+Stream.RandRange(0,3),At(X,Course.ground(X)+.32*H,Jitter(36,47)),
@@ -514,6 +590,7 @@ void AGaleMode::DressCoast(const Gale::Art::Garden& Vista)
         Place(Ridge,At(X,-510+H*.5,-Depth),V(H*1.15,H*.87,H),R(Jitter(-17,17),Jitter(-28,28),Jitter(-7,7)));
         Place(Ridge,At(X+H*.41,-515+H*.34,-Depth+H*.13),V(H*.81,H*.5,H*.68),R(0,Jitter(-45,40),0));
     }
+    }
     for(int32 Index=0;Index<Groups.Num();++Index)
     {
         auto& G=Groups[Index];
@@ -559,10 +636,17 @@ void AGaleMode::BuildCoast()
     };
     {
         Art::Garden Vista(26,Climate);
+        if(Course.forest())
+        {
+            #include "JungleScene.inl"
+        }
+        else
+        {
         Vista.vista(Course);
         if(!Vista.m.indices.empty()) Model(Vista.m);
         Model(Vista.peaks,false,Mountain);
         AddPalms(Vista);
+        }
         DressCoast(Vista);
     }
     {
@@ -582,6 +666,7 @@ void AGaleMode::BuildCoast()
     auto* Lawn=LoadObject<UMaterialInterface>(nullptr,*LawnPath);
     auto* Cliff=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/CoastArt/M_cliff_side.M_cliff_side"));
     if(Climate==3) Cliff=Mountain;
+    auto* Ash=Course.forest() ? LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/CoastArt/M_brown_mud_leaves_01.M_brown_mud_leaves_01")) : nullptr;
     // Batch the coastline in 20.48 m chunks for independent view culling.
     for(int I=-512;I<Course.finish+400;I+=512)
     {
@@ -591,14 +676,14 @@ void AGaleMode::BuildCoast()
         AddPalms(Part);
         Art::Garden Turf(0);
         Turf.turf(Course,I,I+512);
-        Model(Turf.m,false,Lawn,true);
+        Model(Turf.m,false,Ash && Course.scorched(I) ? Ash : Lawn,true);
         Art::Garden Wall(0);
         Wall.cliff(Course,I,I+512);
         Model(Wall.m,false,Cliff);
     }
     auto Blades=Art::rotor();
     Art::Mesh Poles;
-    for(int I=-1;I<Course.finish/1180+1;++I)
+    for(int I=-1;!Course.forest() && I<Course.finish/1180+1;++I)
     {
         double X=1180*I+237,Z=Course.ground(X)+318;
         Poles.tube({X,948,-480},{X,948,Z},23,10,Art::ivory);
@@ -608,7 +693,7 @@ void AGaleMode::BuildCoast()
     }
     if(!Poles.indices.empty()) Model(Poles);
     auto Tuft=Art::grass();
-    for(int I=0;I<(Climate>=2 ? 0 : 28);++I)
+    for(int I=0;I<(Course.forest() || Climate>=2 ? 0 : 28);++I)
     {
         auto* Plant=Model(Tuft);
         Plant->SetCastShadow(false);
@@ -616,11 +701,11 @@ void AGaleMode::BuildCoast()
     }
     auto Drone=Art::sentinel();
     Art::Mesh crab[3];
-    bool imported=Course.hill() && LoadStatue(TEXT("Courses/Crab.bin"),crab);
+    bool imported=!Course.workshop && !Course.jungle && Course.hill() && LoadStatue(TEXT("Courses/Crab.bin"),crab);
     for(size_t I=0;I<Run.dead.size();++I)
     {
         bool detailed=imported && Course.foes[I].kind==Gale::Kind::Crab;
-        Guards.Add(detailed ? Model(crab[0]) : Course.hill() ? Model(Art::machine(Course.foes[I].kind)) : Model(Drone));
+        Guards.Add(Course.jungle || Course.workshop ? Model(Art::jungleRobot(Course.foes[I].kind)) : detailed ? Model(crab[0]) : Course.hill() ? Model(Art::machine(Course.foes[I].kind)) : Model(Drone));
         if(!Course.hill()) continue;
         auto kind=Course.foes[I].kind;
         auto moving=Art::machinePart(kind);
@@ -704,6 +789,7 @@ void AGaleMode::Emit()
             float StartHz=360, EndHz=980, Seconds=.15f, Noise=0;
             switch(Event.cue)
             {
+            case Cue::Splash: StartHz=780; EndHz=130; Noise=.93f; Seconds=.28f; break;
             case Cue::Ring: StartHz=1450; EndHz=2140; Seconds=.11f; break;
             case Cue::Boost: StartHz=125; EndHz=1480; Seconds=.21f; break;
             case Cue::Hit: StartHz=660; EndHz=80; Noise=.35f; break;
@@ -732,7 +818,7 @@ void AGaleMode::Emit()
             if(auto* Audio=UGameplayStatics::SpawnSound2D(this,Wave))
                 Audio->FadeOut(Seconds,0.f);
         }
-        if(Event.cue==Cue::Save) Notice(TEXT("CHECKPOINT"));
+        if(Event.cue==Cue::Save) Notice(Run.map.jungle && Run.drainTick==Run.ticks?TEXT("GATE OPEN"):TEXT("CHECKPOINT"));
         if(Event.cue==Cue::Lap) Notice(Run.map.hill()?TEXT("FULL CIRCLE"):TEXT("FULL CIRCLE   +500"));
         int Count=Event.cue==Cue::Ring ? 7 : Event.cue==Cue::Goal ? 90 : 22;
         for(int I=0;I<Count;++I)
@@ -741,6 +827,11 @@ void AGaleMode::Emit()
             double Speed=Dice.FRandRange(1,Event.cue==Cue::Goal ? 9.f : 4.f);
             V Delta=At(std::cos(Angle)*Speed,std::sin(Angle)*Speed+1.6,Dice.FRandRange(-1,1));
             int Style=(Event.cue==Cue::Jump || Event.cue==Cue::Boost) ? 1 : 0;
+            if(Event.cue==Cue::Splash)
+            {
+                Style=2;
+                Delta=At(std::cos(Angle)*Speed*1.25,1.8+Speed,Dice.FRandRange(-1,1));
+            }
             Spawn(At(Event.where.x,Event.where.z,6),Delta,Dice.RandRange(13,28),Style);
         }
     }
@@ -763,6 +854,83 @@ void AGaleMode::ShowMotes(double Time)
         if(Size<=0) continue;
         Dot(P.Style,P.Start+P.Velocity*Age-At(0,.068*Age*Age),Size,
             P.Style==1 ? 4.8 : 1.65,FMath::RadiansToDegrees(std::atan2(P.Velocity.Z,P.Velocity.X)));
+    }
+    if(Run.map.jungle)
+        for(auto& d:Run.map.decks)
+        {
+            if(d.type!=Gale::MistStone || std::abs(d.left-Run.x)>360 || !d.present(Run.ticks)) continue;
+            for(int j=0;j<14;++j)
+            {
+                double t=std::fmod(Time*2.7+j*.378,1.);
+                Dot(2,At(d.left+29+((j%2)?1:-1)*(26+t*17),d.a+34*t-66*t*t,30),1.7-t,2,-65);
+            }
+        }
+    if(Run.map.jungle && Run.ticks-Run.blastTick<17)
+        for(int I=0;I<70;++I)
+        {
+            double T=Run.ticks-Run.blastTick;
+            Dot(I%2,At(Run.blastX-6*I,354+(17-T)*(.8+.8*std::sin(I*4+T)),18),12-T*.6,1.7,70);
+        }
+    if(Run.map.jungle && Run.raidEnd>=0)
+        for(int I=0;I<10;++I)
+        {
+            double T=Run.ticks-Run.raidEnd-2*I;
+            if(T>0 && T<54)
+                Dot(0,At(Run.map.beacon+76+T*(I-5),Run.map.ground(Run.map.beacon)+78+T*(5-.125*T),-7*T),5,3,80-3*T);
+        }
+    if(Run.submerged())
+        for(int I=0;I<36;++I)
+        {
+            double Age=std::fmod(Time*.6+.343*I,1.);
+            Dot(2,At(Run.x+std::sin(I*2.7)*206+Age*18,Run.z+Age*156,-36),1.6,1,0);
+        }
+    if((Run.map.jungle || Run.map.workshop) && Run.barrier)
+        for(int I=0;I<22;++I)
+        {
+            double A=Time*5+I*Gale::tau/22;
+            Dot(Run.element==7?0:Run.element==9?2:1,At(Run.x+25*std::cos(A),Run.z+18+25*std::sin(A),12),1.25,2.4,90+FMath::RadiansToDegrees(A));
+        }
+    if(Run.map.jungle && Run.arenaTime && Run.health)
+    {
+        auto Ship=Run.craft();
+        if(!Run.mini() && Run.waterPhase()>=0 && Run.waterPhase()<160)
+        {
+            double Curtain=std::clamp(std::min(Run.waterPhase(),160-Run.waterPhase())/24.,0.,1.);
+            for(int I=0;I<48;++I)
+            {
+                double U=std::fmod(I*.38197+Time*1.8,1.);
+                double Side=I%2?1.:-1.;
+                Dot(2,At(Ship.x+Side*(12+44*Curtain+9*std::sin(I*2.7)),Ship.z+46-132*U*U,-44),
+                    (3.4-2.2*U)*Curtain,3.8,90+Side*11);
+            }
+        }
+        for(const auto& Shot:Run.shots) if(Shot.owner==-2)
+            for(int I=0;I<9;++I)
+                Dot(0,At(Shot.p.x-I*Shot.dx,Shot.p.z-I*Shot.dz,4),7.-I*.74,1.3,0);
+        double Length=Run.flameReach();
+        for(int I=0;I<70 && Length>0;++I)
+        {
+            double U=std::fmod(I*.617+Time*4,1.);
+            Dot(0,At(Ship.x-Run.fireSide()*(35+Length*U),Ship.z-8+std::sin(I*2.7+Time*12)*(4+6*U),7),
+                4-2*U,3,0);
+        }
+        if(!Run.mini() && Run.waterPhase()>=40 && Run.waterPhase()<84)
+            for(int I=0;I<24;++I)
+            {
+                double A=Time*9+I*Gale::tau/24;
+                double Radius=(84-Run.waterPhase())*.45;
+                Dot(0,At(Ship.x+Radius*std::cos(A),Ship.z-16+Radius*std::sin(A),31),3,1,0);
+            }
+    }
+    if(Run.map.jungle && !Run.submerged() && Run.passageIndex<0 && std::abs(Run.x-Run.map.bridgeX)>420 && Run.raidEnd>=0)
+    {
+        for(int I=0;I<103;++I)
+        {
+            double X=Run.x+std::remainder(I*183.52-Run.x,920.);
+            if(X<Run.map.beacon) continue;
+            double Age=std::fmod(Time*(.45+.16*(I%4))+I*.813,1.);
+            Dot(0,At(X-55*Age,Run.map.ground(X)+Age*315,-72-I%160),1.7*(1.-Age),3,104);
+        }
     }
     if(Climate==1)
     {
@@ -804,6 +972,7 @@ void AGaleMode::Tick(float Seconds)
     if(!PC || !Camera) return;
     auto Held=[PC](FKey Key){return PC->IsInputKeyDown(Key);};
     auto Tap=[PC](FKey Key){return PC->WasInputKeyJustPressed(Key);};
+    if(Tap(EKeys::Six)) {LoadTrack(6);return;}
     if(Tap(EKeys::Five)) {LoadTrack(5);return;}
     if(Tap(EKeys::One)) {LoadTrack(0);return;}
     if(Tap(EKeys::Two)) {LoadTrack(1);return;}
@@ -884,7 +1053,7 @@ void AGaleMode::Present(float Seconds)
     double Lerp=Run.won ? 1 : Debt;
     double T=std::max(0.,Run.ticks-1+Lerp)/60.;
 
-    V Position=At(Run.x,Run.z);
+    V Position=At(Run.x,Run.z,Run.treeDepth());
     double Tilt=Run.tilt,Spin=Run.rotation;
     if(Seconds && V::Dist(Position,Previous)<32*Unit)
     {
@@ -913,7 +1082,7 @@ void AGaleMode::Present(float Seconds)
     {
         double X=(std::floor(Run.x/70)+I-14)*70+22;
         double Bank=FMath::RadiansToDegrees(std::atan((Course.ground(X+5)-Course.ground(X-5))*.1));
-        Reeds[I]->SetVisibility(!Course.covered(X));
+        Reeds[I]->SetVisibility(!Course.covered(X) && !Course.carved(X));
         Reeds[I]->SetRelativeLocationAndRotation(At(X,Course.ground(X)-7,39),R(Bank+(Climate==1 ? 22 : 5)*std::sin(2.4*T+.05*X),0,0));
     }
     int Count=0;
@@ -958,7 +1127,7 @@ void AGaleMode::Present(float Seconds)
                 nod=180.*std::clamp((foe.steps-75.)/12.,0.,1.);
             else if(kind==Gale::Kind::Wasp)
                 nod=foe.rest && foe.reload ? -22.*foe.direction : 2*std::sin(T*14+I);
-            else if(kind==Gale::Kind::Crawler || kind==Gale::Kind::Crab)
+            else if(kind==Gale::Kind::Crawler || kind==Gale::Kind::Crab || kind==Gale::Kind::Monkey)
                 nod=0;
             for(int j=0;j<2;++j)
             {
@@ -980,6 +1149,14 @@ void AGaleMode::Present(float Seconds)
     ShowMotes(T);
     // Follow the player through the arc without locking onto its centre.
     V Target=Position+At(Run.loop>=0 ? 0 : Run.vx*10,123,460+std::abs(Run.vx)*6);
+    if(Run.passageIndex>=0)
+    {
+        auto& Path=Course.passages[Run.passageIndex];
+        auto Ahead=Path.sample(Run.travelled+64);
+        Target=At(Path.spiral?6496.:Run.x+.45*(Ahead.x-Run.x),Run.z+97+.5*(Ahead.z-Run.z),540);
+    }
+    if(Course.jungle && Run.arenaTime && Run.defeat<100)
+        Target=At(Run.arenaCenter(),Course.ground(Run.arenaCenter())+155,498);
     if(Run.launchTime>0)
         Target=Position+At(50,123+Run.vz*6,535);
     if(Run.chuteIndex>=0)
@@ -1039,9 +1216,11 @@ void AGaleHUD::DrawHUD()
     {
         for(double seam:{Race.map.beacon,Race.map.second})
             DrawRect(Amber,W*(.15f+.7f*float(seam/Race.map.finish))-2*S,H-34*S,4*S,17*S);
-        Label(FString::Printf(TEXT("ACT %d / 3"),Race.x>=Race.map.second?3:Race.x>=Race.map.beacon?2:1),Mid,36,.94f,Amber,true);
+        if(Race.map.workshop) Label(TEXT("STUDIO   /   6 RELOAD"),Mid,36,.94f,Amber,true);
+        else if(Race.map.jungle) Label(Race.x>=Race.map.second ? TEXT("ACT 2 / 2") : TEXT("ACT 1 / 2"),Mid,36,.94f,Amber,true);
+        else Label(FString::Printf(TEXT("ACT %d / 3"),Race.x>=Race.map.second?3:Race.x>=Race.map.beacon?2:1),Mid,36,.94f,Amber,true);
         if(Race.arenaTime && Race.health)
-            DrawRect(Amber,W*.4f,72*S,W*.2f*Race.health/8,6*S);
+            DrawRect(Amber,W*.4f,72*S,W*.2f*Race.health/(Race.mini()?6:8),6*S);
     }
     if(Race.won)
     {

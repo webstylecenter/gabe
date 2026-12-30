@@ -1,29 +1,89 @@
 # Gale
 
-![Gale in Unreal Engine 5.6.1 – de robotkoerier bij de waterval op Sunbreak Coast](Preview/Weather-Sun.png)
+Gale is a side-scrolling Unreal Engine game for Windows. Build a route in **Gale Studio · Level Editor**, publish it locally, then press **6** during Play to test it.
 
-Race als robotkoerier op één wiel langs tropische kliffen, spring over drones en bouw snelheid op voor de loopings. **Gale** is een 3D-sidescroller voor Windows met vier speelbare banen en een [lokale baaneditor](Baaneditor.html).
+[Studio](#gale-studio) · [Installation](#installation) · [Controls](#controls) · [Angel Island](#angel-island) · [Art and rendering](#art-and-rendering) · [Tests](#development-and-tests)
 
-[Installatie](#installatie) · [Besturing](#de-eerste-rit) · [Baaneditor](#een-eigen-baan-maken) · [Tests](#code-en-verificatie)
+## Gale Studio
 
-**Let op bij lichtgevoeligheid** — De tweede baan bevat bliksemflitsen. Start met `-NoLightning` of druk in de eerste baan op **F** om ze uit te zetten.
+Run [Start-Gale-Studio.bat](Start-Gale-Studio.bat). It starts a local Node.js server and opens [Gale Studio](http://127.0.0.1:48261/). Keep the server running. The launcher checks the local Codex runtime and then looks for Node.js on PATH. Use Node.js 20 or newer. After an update, restart the server and reload the page.
 
-## Vier banen langs de kust
+![A selected cave floor and a translucent map reference in Gale Studio](Preview/GaleStudioLayers.png)
 
-De foto bovenaan toont **1 · Sunbreak Coast** op een zonnige zomermiddag. De beelden hieronder komen ook rechtstreeks uit Unreal Engine.
+### Build and test a route
 
-| 2 · Tideglass Run | 3 · Amberwood Falls | 4 · Frostline Bay |
-|---|---|---|
-| ![Slagregen en bliksem](Preview/Weather-Storm.png) | ![Herfstbomen bij de waterval](Preview/Weather-Autumn.png) | ![Sneeuw tussen de dennen](Preview/Weather-Winter.png) |
-| Avondstorm met slagregen, harde wind en bliksem | Lage namiddagzon en dwarrelende herfstbladeren | Koud ochtendlicht en vallende sneeuw |
+1. **New** starts a flat course. **Level 2** loads an editable copy of Angel Island. **Open playground** provides a short example. Export a copy before switching projects.
+2. Choose a tool and click or drag on the map. One unit is 4 cm. X increases to the right and Y increases upward. Drag the overview to navigate. Scroll to zoom, or hold Space and drag to pan.
+3. Press **V** or right-click for Select. Drag an object to move it. Yellow handles modify shape or travel. Arrow keys move by the grid spacing. Hold Shift to move by one unit. Ctrl+D duplicates, Delete removes, Ctrl+Z undoes and Ctrl+Y redoes.
+4. Place a **Test spawn** to try a specific section. Remove it to start at the beginning. New courses grow with your layout. They have no automatic finish. Level 2 keeps its original event positions, water zones, hollow tree and special puzzle logic.
+5. Choose **Publish to Unreal** or press **Ctrl+S**. Click the running Play viewport and press **6** to restart with the latest published layout. Press **2** to load the original Angel Island. A layout change does not require a C++ build.
 
-## Installatie
+### Freeform passages
 
-Je hebt **Unreal Engine 5.6** (getest met 5.6.1), Visual Studio met de workload **Game development with C++**, MSVC v143, de Windows SDK en [Git LFS](https://git-lfs.com/) nodig. Installeer Git LFS in de omgeving waarin je Git gebruikt. De Unreal-assets in Content nemen samen ongeveer 587 MiB in beslag.
+Open [Hidden chamber](Preview/ContourExample.json) with **Open** to edit the example. Export your current draft first.
 
-### Project ophalen
+![A passage with a vertical entry, a curved ceiling and a lift](Preview/GaleStudioContours.png)
 
-Voer deze opdrachten uit in Git Bash, PowerShell of WSL. Kies in WSL een map op de Windows-schijf, bijvoorbeeld `/mnt/c/Games`, zodat de Unreal Editor rechtstreeks bij de bestanden kan.
+1. Select **Gameplay → Contour**. Start at the lip of an entrance, click straight down, then work left along the ceiling. Round the back wall and draw the floor back to the right. End beyond the first node and press **Enter**. The space between the two end positions opens to the surface. The rest of the ceiling supports the upper route.
+2. Click the first node instead for a closed room, or drag **Circle** from its center. Backspace removes the last point while drawing. Esc cancels an unfinished path. A closed room needs a matching entrance or a **Test spawn**.
+3. Drag a node or select a red edge. Scroll over the yellow edge to bend it. Use **Split edge** to add a handle. Node coordinates are offsets from the contour origin. Two nodes can share X, including ordinary ground nodes. Ground nodes are sorted by X. Contour nodes keep click order.
+4. Use at least 52 units of clearance. Avoid self-intersections and overlapping cuts. Shape a continuous passage as one contour. A circle carves a chamber. Use **Loop** for a running loop.
+
+### Environment
+
+Choose **Course → Environment** in the right sidebar. The thumbnail is an example of the lighting and scenery in Unreal. Choose **Sunbreak Coast**, **Angel Island · Jungle** or **Angel Island · Scorched** on a custom course. A Level 2 copy uses **Angel Island · Story** by default and changes scenery at its original fire event. A fixed jungle selection overrides that visual transition. All choices preserve the route, actors and collision. Publish and press **6** in Play to see your course.
+
+Water zones include a curved far shore, a rippling surface, shoreline plants and submerged stones. The top border remains the gameplay waterline.
+
+### Waterfalls and hazards
+
+- In **Gameplay**, drag **Water zone** across the pool. The upper edge defines the waterline. Select a border to edit width or depth. The runner moves more slowly and falls more gradually underwater. **Waterfall** on the Background layer is visual only.
+- Drag **Falling logs** down through a waterfall. The columns cycle every eight seconds. Adjust width, drop and count under Properties. A 624-unit drop works well with ten logs. Hold jump for height and jump again on landing to climb against the flow. Use **Motion** to preview spacing.
+- Place **Ceiling spikes** at the underside of a ceiling. Their tips hang 32 units below the clicked point.
+- Studio **Crumble** ledges support the runner for one second after landing. The free tip then gives way first.
+- Select a **Boss** and set **Boss type** to **Airship** for aimed shots or **Fire Breather** for diving passes with three fireballs. Both release a finish pole after defeat.
+- **Load published level** in Course restores the latest local publication. Ctrl+Z returns to the previous draft.
+
+### Devices and goals
+
+- Use **Side spring** or **Diagonal** and choose left or right under **Direction**. All springs share the same direction and impulse settings.
+- Drag a **Lift** to set travel. Drag its right edge or set **Width**. The other handle controls its destination.
+- Place one **Finish pole** or **Boss**. Each replaces the previous goal. Set **Hits to defeat** and place the boss at the intended pole base. It flies above that point. After defeating it, touch the new pole to finish. Older courses retain their finish until replaced or removed.
+- Select **Boulder** and change **Rock height** or drag the upper handle to resize it from its base. The lower handle moves only the base. **Extend to floor** keeps the top in place and fits the base to the nearest surface below the center. **Rest on floor** preserves the height.
+- **Crumble** automatically places the thick end against the closest supporting edge. Choose **Wall side** to override it when both ends touch a floor. The tip falls first.
+- Place or drag a tree near the desired ground, floor or platform. **Support** lists surfaces at that X by height. Choose **Manual** to unlock the height. A supported tree moves with its floor when you edit the layout. Select a tree and click **Attach monkey**. The branch and monkey follow the tree. Select a loose monkey and choose **Add tree under monkey** to fit a new background tree between its tail and the floor below. You can also attach it to the nearest tree. Drag the enemy away to detach it.
+
+### Curves and underground routes
+
+- Add ground nodes at the ends of the section you want to shape. In Select mode, click the line between them. The selected edge turns yellow. Scroll up over it for a hill or down for a dip. Shift gives finer control. Ctrl+wheel zooms instead. You can also enter a signed **Midpoint offset** or choose **Reset curve**.
+- The same controls work on floors, walls, platforms, ramps and cave floors. A ramp adds an upward impulse as you leave the right edge at speed. A platform allows entry from below. A solid floor also stops you from underneath.
+- Drag **Cave** between two points on the surface for a curved underpass. Drag inside the soil to draw an underground segment. Match adjoining endpoints on the grid. Set **Clearance** to control headroom. The roof opens where it reaches the surface. Elsewhere the ground above remains playable. A fully enclosed room needs an entrance or a test spawn.
+- For a fork, continue the surface with a platform over the opening or provide a jump to the upper lane. Keep adjacent passages separated by rock. Avoid crossing fixed level events and automatic tunnels. The editor cannot determine whether every jump or junction is playable.
+- Use **Tunnel** for a guided ride. Match its entrance and exit to their respective floors. A map tunnel moves as one part. Move nearby rings and ground separately. Loops need a flat approach and sufficient speed.
+
+![An underground route rendered in Unreal](Preview/GaleStudioCave.png)
+
+### Layers and tracing
+
+**Background** contains waterfalls, rock faces, trees and ferns. **Gameplay** contains collision, enemies, pickups, triggers and notes. **Foreground** places vegetation and rocks in front of the runner. Scenery does not collide. Select a layer to edit it. **Solo** hides other layers in the editor.
+
+Choose **Reference** and load a PNG, JPEG or WebP. Change opacity from 0 to 100%, set the left and top coordinates and adjust width. **Fit course** matches the course width. **Move** lets you drag the image. Turn it off to resume editing. The image follows the map when panning and zooming. It stays in the current browser's local database. JSON stores its identifier and placement. Keep the original file for other browsers or devices. Unreal never renders the tracing image.
+
+### Enemies, notes and saves
+
+The 29 enemy previews use a first sprite frame and a substitute palette from the supplied Sonic 1 and 2 archives. Several sprites share a 3D model. Default behavior runs the selected model's existing routine. Other modes hold position, move one way or patrol on the ground or in the air. Drag to set a floor patrol. The dashed line shows its range. Ledges can cause earlier turns. The Motion preview is approximate.
+
+Add **AI notes** at specific coordinates. Copy them into chat or refer to `Saved/Courses/Atelier-notes.txt` after publication. Notes do not execute commands.
+
+The browser draft takes precedence on startup. Publishing replaces `Saved/Courses/Atelier.json`, `Atelier.track` and `Atelier-notes.txt` in the same folder. **Export** downloads a separate JSON copy. **Open** restores it. Keep backups outside Saved, which is ignored by Git and can be removed during cleanup.
+
+### Classic Level Editor
+
+[Classic Level Editor](ClassicLevelEditor.html) is the older standalone editor for simple .gale courses. Open it directly in Chrome or Edge. It embeds sample files and places rings automatically. For a first test, put a radius-130 loop at X 1900 and a boost at X 1610 on flat ground. Save a playable copy as `Saved/Courses/Custom.gale` or copy [NewCoast.gale](Examples/NewCoast.gale) there. Press **L** during Play to reload. A failed import keeps the previous course active. Packaged games use their own Saved directory.
+
+## Installation
+
+Install Unreal Engine 5.6 (tested on 5.6.1), Visual Studio with Game development with C++, MSVC v143, the Windows SDK and [Git LFS](https://git-lfs.com/). In WSL use a Windows-mounted directory such as /mnt/c/Games.
 
 ```sh
 git lfs install
@@ -32,93 +92,70 @@ cd Gale
 git lfs pull
 ```
 
-De repository heet `gabe` en het Unreal-project heet `Gale.uproject`. De modellen en materialen zijn meegeleverd. Als je in Content kleine tekstbestanden ziet in plaats van Unreal-assets, voer dan `git lfs pull` uit voordat je de editor opent.
+The repository is named gabe and the project is Gale.uproject. If assets under Content appear as tiny pointer files, run git lfs pull again.
 
-### Bouwen en spelen op Windows
+1. Run **Start-Gale.bat** to build the Win64 editor and open Gale. For a custom engine location, check the launcher or use **Start-Gale-G.bat** for the configured G drive.
+2. Wait for shader compilation. Unreal's Python plugin creates missing base materials on startup. No separate Python installation is required to play.
+3. Select **Play → Selected Viewport** and click the game. The Entry map is empty before the game starts.
 
-1. Dubbelklik op **Start-Gale.bat**. Het script bouwt de editor voor Win64 en opent het project. Heb je de engine ergens anders geïnstalleerd, sleep dan de map `UE_5.6` op het batchbestand.
-2. Wacht tot de shaders klaar zijn. Het meegeleverde Python-script maakt ontbrekende basismaterialen aan. Je hebt hiervoor geen losse Python-installatie nodig.
-3. Kies **Play → Selected Viewport** en klik in het spel. De standaardmap Entry is leeg totdat de game start. Met **D + S** rijd en rol je naar rechts. Met **Spatie** spring je en met **Esc** stop je de sessie.
+For a Visual Studio build, right-click Gale.uproject, generate Visual Studio project files and open Gale.sln. Build GaleEditor using Development Editor and Win64. For a Windows package, verify materials first, then use Platforms → Windows → Package Project. Keep the built-in course files in DirectoriesToAlwaysStageAsUFS.
 
-**Liever bouwen in Visual Studio?** Rechtsklik op Gale.uproject, kies Meer opties weergeven → Generate Visual Studio project files. Open Gale.sln, selecteer Development Editor en Win64 en bouw Gale. Open daarna Gale.uproject.
+## Controls
 
-## Beeld en materialen
-
-De golven en schuimkoppen veranderen met het weer. Het water buigt over de rand van de kliffen en spat onderaan uiteen in schuim en nevel. `Source/Gale/Weather.cpp` regelt het licht, de neerslag en de bliksem. `Tools/Weather.py` bevat de shaders voor het water en het weer. De bestaande M_Solar en M_Tide blijven beschikbaar als reserve. De Blender-afbeeldingen in Preview tonen de eerdere versie. De huidige belichting en oppervlakken zijn zichtbaar tijdens Play in Unreal.
-
-Voor een vaste testlocatie kun je UnrealEditor.exe starten met het absolute pad naar Gale.uproject gevolgd door `-game -windowed -ResX=1600 -ResY=900 -GaleView=790`. Dit plaatst de robot bij de eerste waterval. Voeg bijvoorbeeld `-GaleLevel=2` toe voor de stormbaan. De parameters GaleView en GaleLevel gelden alleen voor editorbuilds. Met P verberg je de HUD voor een foto.
-
-### Modellen en materialen van de kust
-
-De Unreal-assets in `Content/CoastArt` zijn direct speelbaar. De rotsen gebruiken Nanite. Het gras en de varens gebruiken gemaskeerde, dubbelzijdige materialen. Alle onderstaande bronnen vallen onder de [CC0-licentie van Poly Haven](https://polyhaven.com/license).
-
-- [Rock Face 01](https://polyhaven.com/a/rock_face_01), [Rock Moss Set 01](https://polyhaven.com/a/rock_moss_set_01) en [Coast Rocks 03](https://polyhaven.com/a/coast_rocks_03)
-- [Fern 02](https://polyhaven.com/a/fern_02) en [Grass Bermuda 01](https://polyhaven.com/a/grass_bermuda_01)
-- [Cliff Side](https://polyhaven.com/a/cliff_side) en [Leafy Grass](https://polyhaven.com/a/leafy_grass)
-- [Mountainside](https://polyhaven.com/a/mountainside) voor de rotswanden met 8K-texturen
-- [Palm Tree Bark](https://polyhaven.com/a/palm_tree_bark) en [Aerial Grass Rock](https://polyhaven.com/a/aerial_grass_rock) voor stammen en eilandhellingen
-- [Brown Mud Leaves 01](https://polyhaven.com/a/brown_mud_leaves_01) en [Snow 02](https://polyhaven.com/a/snow_02) voor de herfst- en winterbodem
-
-De palmkronen, stammen en verre bergkammen worden in Studio.h gemodelleerd. De nevel bestaat uit hoogtemist en bewegende transparante lagen achter de baan. De geïmporteerde Nanite-bergwanden staan tussen de groene eilanden en de verre bergkammen. Het eerdere beeld van dezelfde locatie staat in [de vorige preview](Preview/Coast-4K.png).
-
-Voor een nieuwe import gebruikt `Tools/ImportCoast.py` de 4K FBX-bestanden en de losse 4K JPG-kaarten (diff, nor_dx, arm en voor planten alpha) in `Intermediate/CoastArt`. Voor mountainside zijn de FBX en de JPG-kaarten in de 8K-variant nodig. De bestanden in Intermediate zijn alleen nodig voor de import. De Blender-export bevat alleen de procedurele geometrie.
-
-Gebruik in een editorbuild `-game -GaleView=1280 -GalePan` om de camera langs het eerste zwevende platform te laten bewegen. De extra controle in `Tests/Mesh.cpp` telt per platform de driehoeksoppervlakte op landingshoogte om dubbele dekken op te sporen.
-
-## De eerste rit
-
-Probeer eerst **rechts + B** of **D + S**. Je versnelt en rolt onder de gevaren door of verslaat ze. Met B ingedrukt negeer je de blauwe springplaten en volg je de lage route. Laat de stick naar rechts staan terwijl de turbo je door de looping stuurt. De camera blijft rechtop. Probeer daarna B vóór de eerste blauwe springplaat los te laten. Volg de ringen over de hoger gelegen platforms met A.
-
-| Actie | Xbox One | Toetsenbord |
+| Action | Keyboard | Xbox |
 |---|---|---|
-| Rijden of tegensturen | Stick of D-pad links/rechts | A/D of pijlen |
-| Springaanval, langer vasthouden voor hoogte | A | Spatie |
-| Rollen bij snelheid, springplaat overslaan | B of omlaag | S of pijl omlaag |
-| Opladen bij stilstand | Houd B vast, tik A herhaaldelijk, laat B los | Houd S vast, tik spatie, laat S los |
-| Opnieuw beginnen | Menu | R |
-| Fotostand, wereld stil en HUD uit | View | P |
-| Volgende baan of direct kiezen | RB | 1, 2, 3 of 4 |
-| Bliksem aan of uit | — | F |
-| Interne resolutie 75% of 100% | LB | Q |
-| Eigen baan laden of herladen | — | L |
+| Move or brake | A/D or arrows | Stick or D-pad |
+| Jump attack, hold for height | Space | A |
+| Roll or skip a spring on classic tracks | S or Down | B or Down |
+| Charge a spin dash at rest | Hold S, tap Space, release S | Hold B, tap A, release B |
+| Restart | R | Menu |
+| Pause and hide HUD | P | View |
+| Select course | 1–5 | RB cycles |
+| Reload Studio / classic course | 6 / L | — |
+| Toggle lightning | F | — |
+| Toggle 75% / 100% render scale | Q | LB |
 
-De eerste baan **Sunbreak Coast** heeft drie loopings, 13 platforms, negen drones en zeven watervallen. De finish staat 473,6 meter naar rechts. **Tideglass Run** is 186,8 meter breed en heeft twee loopings. De genoemde afstanden zijn horizontaal. Het werkelijk afgelegde traject hangt af van je route.
+On Sunbreak Coast try D + S for the lower route. Release S at a spring for the upper route. Sunbreak spans 473.6 m horizontally. Angel Island spans 1,380.48 m. Actual travel varies by route. On classic courses the first lap of each loop earns 500 points. Aerial combos award 100, 200, 400 and up to 800 points. Each 100-ring threshold gives a life. A hit scatters up to 24 rings. With no rings a hit costs a life. Losing all lives restarts the run.
 
-De eerste volledige ronde door elke looping geeft 500 punten. Drones zijn 100, 200, 400 en maximaal 800 punten waard binnen één luchtreeks. De finish telt 100 per overgehouden ring en maximaal 6000 tijdpunten, met 50 minder per verstreken hele seconde. Iedere volgende grens van 100 ringen geeft een leven. Een treffer kost alle ringen, waarvan er maximaal 24 terugstuiteren. Zonder ringen kost een treffer een leven. Na het checkpoint start je daar opnieuw, bij nul levens begint een nieuwe rit.
+## Angel Island
 
-## Een eigen baan maken
+![Angel Island entrance](Preview/IslandEntrance.png)
 
-1. Open **Baaneditor.html** rechtstreeks in een recente desktopversie van Edge of Chrome. De editor werkt lokaal en hoeft niet geïnstalleerd te worden.
-2. Kies een voorbeeld, open een .gale-bestand of kies Nieuwe baan. Sleep de achtergrond, zoom met het wiel en klik in het overzicht om te navigeren. Klik op een gereedschap en plaats een object. Sleep het daarna of vul de getallen rechts in.
-3. De schaal is 4 cm per eenheid. Houd voldoende vlakke grond onder een looping. Voor een eerste proef kun je op Nieuwe baan een looping met straal 130 op X 1900 en een turbo op X 1610 plaatsen. De ringen volgen de ondergrond, loopings en platforms automatisch.
-4. Kies **Opslaan als…**. Bewaar eigen ontwerpen ook onder een eigen naam buiten Saved. Sla de speelkopie op als `Saved/Courses/Custom.gale` in dit project. Bij een gewone download verplaats je het bestand daarheen. Maak de map zo nodig aan. Kopieer voor een eerste test [NewCoast.gale](Examples/NewCoast.gale) naar die locatie onder de naam `Custom.gale`. Git negeert de lokale map `Saved`.
-5. Klik in de actieve game en druk op **L**. Een geldige baan wordt meteen opnieuw gestart. Bij een leesfout blijft de vorige baan actief en verschijnt een melding. Je kunt tussen wijzigingen blijven spelen zonder C++ te compileren. In een verpakte Windows-game geldt de Saved-map van die game.
+Press **2** to begin in the jungle. Land while holding Down to smash marked rocks. Roll into cracked walls at speed. Giant rings award 50 points. Jump onto a zip line and jump again to release. Jump again in the air for a fire dash, lightning jump or bubble bounce with the corresponding shield. Lightning attracts rings.
 
-De editor controleert de structuur en enkele geometrische grenzen. Hij kan niet garanderen dat elke zelfgebouwde sprong haalbaar is. De meegeleverde banen staan in `Content/Courses`. De voorbeelden in de HTML zijn ingebedde kopieën. Open een aangepast bestand expliciet om de laatste wijzigingen te zien.
+After three hits the first aircraft retreats and the forest burns. Either sluice switch drains the second-act pool. After the chase, the first shot breaks the left bridge. Defeat the boss and return to the center flag.
 
-## Beeld op de RTX 5090
+The terrain approximates the supplied maps. Tunnel sequences, bridge, goal and ring positions use supplied [Sonic 3 A.I.R.](https://github.com/Eukaryot/sonic3air) material by Eukaryot (GPLv3). Gale adjusts ring heights to its geometry. Boss timing, collision and the hollow tree are adaptations. The lower Knuckles route is omitted.
 
-- De configuratie kiest DirectX 12, Shader Model 6, Lumen met hardware raytracing voor verlichting en reflecties, Virtual Shadow Maps en TSR. Controleer onder **Edit → Project Settings → Rendering** of Support Hardware Ray Tracing, Support Compute Skin Cache, Use Hardware Ray Tracing when available en Path Tracing aan staan. Herstart de editor na wijzigingen.
-- Voor een eerlijke snelheidstest gebruik je **Standalone Game** of een Development-build op 3840 × 2160. Open de console en gebruik afzonderlijk `stat unit`, `stat gpu` en eventueel `stat scenerendering`. Test dezelfde lage route eerst op 100% en daarna op 75%. Bij 4K komt 75% overeen met 2880 × 1620 vóór opschalen. De editor kan de schermresolutie zelf overschrijven. In Shipping kunnen consolecommando's beperkt zijn.
-- Voor foto's kies je Play → Selected Viewport en druk je op **P**. Gebruik Shift+F1 om de muis vrij te geven en kies in de viewport **Lit → Path Tracing**. Is het menu verborgen, gebruik dan F8 om de editorcamera over te nemen. Houd de camera stil totdat de ruis afneemt. Ga terug naar Lit en eventueel met F8 naar de speler, klik in het spel en druk nogmaals op P. De game gebruikt Lumen tijdens het rijden.
-- De kust is verdeeld in secties van 20,48 m. Alleen ringen in de omgeving van de speler krijgen een plek in de herbruikbare verzameling modellen. De deeltjes gebruiken drie groepen met elk maximaal 128 instanties. De simulatie draait op 60 vaste stappen per seconde. De presentatie interpoleert tussen opeenvolgende posities.
+`python Tools/AngelIsland.py "<path to sonic3air_game.zip>"` generates Source/Gale/AngelData.inl from the ring tables, objects and foreground of layout_act2.bin. Generated data is included. The post-fire origin shifts by 0x2F00 and 0x80. The second map starts at 0x1080 in that frame. Straight tunnel sections follow 128-pixel blocks and S bends are interpolated.
 
-## Problemen oplossen
+| Sunbreak Coast | Amberwood Falls | Frostline Bay |
+|---|---|---|
+| ![Sunny coast](Preview/Weather-Sun.png) | ![Autumn foliage](Preview/Weather-Autumn.png) | ![Winter bay](Preview/Weather-Winter.png) |
 
-- **Geen compileerresultaat** — Kijk naar de eerste fout in het venster van Start-Gale.bat. De compilerlog staat doorgaans in `%LOCALAPPDATA%\UnrealBuildTool\Log.txt`. Controleer de engineversie en de Windows SDK.
-- **Grijze vormen, ontbrekende kleur of water** — Controleer Window → Output Log op LogPython of ShaderCompileWorker. Controleer onder Plugins of Python Editor Script Plugin, Editor Scripting Utilities en Procedural Mesh Component actief zijn. Na herstel kun je via Tools → Execute Python Script het bestand `Content/Python/init_unreal.py` opnieuw uitvoeren. Het slaat bestaande materialen over. Hernoem een onvolledig materiaal eerst als je het wilt bewaren.
-- **Geen invoer** — Klik in de viewport en controleer met Windows + R → joy.cpl of de controller via USB of Bluetooth reageert. Probeer D en spatie. Gebruik geen Simulate.
-- **Windows-build maken** — Start eerst één keer de editor en controleer de materialen. Kies Platforms → Windows → Package Project. Test eerst een Development-build. De vier ingebouwde baanbestanden moeten worden meegeleverd via de instelling DirectoriesToAlwaysStageAsUFS.
-- **Eigen baan weg** — De Saved-map kan bij het opschonen van een Unreal-project verdwijnen. Bewaar je originele bestanden buiten deze map.
+## Art and rendering
 
-## Code en verificatie
+The project uses DirectX 12, Shader Model 6, Lumen, hardware ray tracing, Virtual Shadow Maps and TSR. Check Rendering settings for hardware ray tracing, compute skin cache and path tracing. For performance tests use Standalone Game or a Development build at 3840 × 2160. Compare stat unit, stat gpu and stat scenerendering at both render scales. For stills pause with P, release the pointer with Shift+F1, select Lit → Path Tracing and let the view converge. Return to Lit and resume with P.
 
-- `Source/Gale/Sunbreak.h` leest de baanbestanden en berekent de ondergrond en de ringverdeling.
-- `Source/Gale/Run.h` verwerkt beweging, zwaartekracht, sprongbuffer, eenrichtingsplatforms, loopings, score en treffers. Het model gebruikt een baansnelheid met een teken voor de rijrichting. Ondersteboven is voldoende snelheid nodig om contact te houden. Je kunt van een wand of plafond springen. Buiten de voorgedefinieerde loopings kun je niet willekeurig over muren rijden.
-- `Source/Gale/Studio.h` genereert de modellen uit driehoeken. Het bestand definieert ook kleur, ruwheid, metaalgehalte en lichtuitstraling per oppervlak. `GaleMode.cpp` verzorgt de Unreal-integratie, camera, verlichting, invoer, effecten en HUD.
-- Open een **x64 Native Tools Command Prompt for VS 2022** in de projectmap en voer `Test-Gale.bat` uit voor de losse tests. Met Node.js 20 of nieuwer draait de editortest mee. Het testscript raakt je eigen baan niet aan.
-- De Blender-voorbeelden zijn reproduceerbaar met de optionele hulpmiddelen in Tools. Bouw vanuit de projectmap `cl /std:c++20 /EHsc /O2 Tools\Export.cpp`. Voer `Export.exe` uit voor de lus of `Export.exe 160` voor de close-up. Render respectievelijk met `blender -b -P Tools/Preview.py -- loop 1440` of `blender -b -P Tools/Preview.py -- ride 1120`. De export overschrijft Coast.obj en Coast.mtl in de huidige map. Blender is niet vereist om te spelen.
+Weather.cpp controls lighting and precipitation. Tools/Weather.py contains weather and water shaders. CoastArt includes Nanite rocks and masked two-sided foliage. Studio.h constructs palm crowns, trunks and ridges. Height fog and transparent layers add depth. The older [coast preview](Preview/Coast-4K.png) shows an earlier version.
 
-De losse tests controleren onder meer de geometrie, de zwevende platforms, de spelregels en de routes door alle vier de banen. De Blender-export bevat alleen de procedurele onderdelen. De schermafbeelding bovenaan komt uit de speelbare Unreal-versie.
+Poly Haven sources under [CC0](https://polyhaven.com/license) include [Rock Face 01](https://polyhaven.com/a/rock_face_01), [Rock Moss Set 01](https://polyhaven.com/a/rock_moss_set_01), [Coast Rocks 03](https://polyhaven.com/a/coast_rocks_03), [Fern 02](https://polyhaven.com/a/fern_02), [Grass Bermuda 01](https://polyhaven.com/a/grass_bermuda_01), [Cliff Side](https://polyhaven.com/a/cliff_side), [Leafy Grass](https://polyhaven.com/a/leafy_grass), [Mountainside](https://polyhaven.com/a/mountainside), [Palm Tree Bark](https://polyhaven.com/a/palm_tree_bark), [Aerial Grass Rock](https://polyhaven.com/a/aerial_grass_rock), [Brown Mud Leaves 01](https://polyhaven.com/a/brown_mud_leaves_01) and [Snow 02](https://polyhaven.com/a/snow_02).
 
-[Visual Studio voor Unreal](https://dev.epicgames.com/documentation/en-us/unreal-engine/setting-up-visual-studio-development-environment-for-cplusplus-projects-in-unreal-engine?application_version=5.6) · [Path Tracer](https://dev.epicgames.com/documentation/en-us/unreal-engine/path-tracer-in-unreal-engine?application_version=5.6)
+For reimport, Tools/ImportCoast.py expects 4K FBX and JPG maps (diff, nor_dx, arm and foliage alpha) under Intermediate/CoastArt. Mountainside uses 8K. These files are only needed for import.
+
+## Development and tests
+
+Run **Test-Gale.bat** from an x64 Native Tools Command Prompt. With Node.js installed, the suite also tests editor conversion, the island layout, patrols, slopes, overhead clearance, cave traversal and moving platforms. Test layouts go to Intermediate/Checks.
+
+- Sunbreak.h defines course geometry. Run.h and HillRun.inl handle movement and collisions at 60 Hz. GaleMode.cpp handles input, camera, HUD and scene construction. The renderer interpolates between steps and reuses nearby ring meshes.
+- Atelier/compile.js samples ground curves and serializes the course for Source/Gale/Atelier.h. StudioScenery.inl builds cave walls using the same heights as gameplay.
+- For camera checks, run UnrealEditor.exe with the absolute .uproject path and `-game -windowed -ResX=1600 -ResY=900 -GaleLevel=2 -GaleStill`. Use `-GaleView=6490 -GaleSteps=57` for the tree, `-GaleView=11487 -GaleSteps=205` for the flamethrower, or X 12364 and 21750 for tunnel views. Use `-GaleLevel=6` for Studio. The editor-only flag `-GaleStudioPreview` reads Intermediate/Checks/Layers.track instead of the published course.
+- Optional Blender previews use `cl /std:c++20 /EHsc /O2 Tools\Export.cpp`, then Export.exe and `blender -b -P Tools/Preview.py -- loop 1440` or `-- ride 1120`. These overwrite Coast.obj and Coast.mtl. Blender is not required for gameplay.
+
+## Troubleshooting
+
+- For build errors check the first compiler error and %LOCALAPPDATA%/UnrealBuildTool/Log.txt. Verify the SDK and engine version.
+- For missing materials check Output Log for LogPython and ShaderCompileWorker. Enable Python Editor Script Plugin, Editor Scripting Utilities and Procedural Mesh Component. Run Content/Python/init_unreal.py through Tools → Execute Python Script. Rename incomplete materials first if you need to preserve them.
+- For missing input use Play instead of Simulate, click the viewport and try D and Space. Check Windows controllers with joy.cpl.
+
+[Visual Studio setup](https://dev.epicgames.com/documentation/en-us/unreal-engine/setting-up-visual-studio-development-environment-for-cplusplus-projects?application_version=5.6) · [Path Tracer](https://dev.epicgames.com/documentation/en-us/unreal-engine/path-tracer-in-unreal-engine?application_version=5.6)

@@ -85,6 +85,23 @@ void AGaleMode::UpdateWeather(double Time,const FVector& View)
     for(auto* Material : {Tide.Get(),PalmBark.Get(),PalmLeaves.Get()})
         if(Material) Material->SetScalarParameterValue(TEXT("Clock"),float(Time));
     if(Tide) Tide->SetScalarParameterValue(TEXT("Seconds"),float(Time)); // Legacy M_Tide
+    if(Run.map.forest())
+    {
+        float Burn=Run.map.environment ? (Run.map.environment==2?1.f:0.f) : float(std::clamp(Run.raidEnd<0?0.:Run.raidEnd==0?1.:(Run.ticks-Run.raidEnd)/60.,0.,1.));
+        Sun->SetLightColor(FMath::Lerp(FLinearColor(1,.97f,.78f),FLinearColor(1,.36f,.11f),Burn));
+        Sun->SetIntensity(13-5*Burn);
+        Mist->SetFogDensity(.16f+.065f*Burn);
+        Mist->SetFogInscatteringColor(FMath::Lerp(FLinearColor(.18f,.43f,.34f),FLinearColor(.53f,.13f,.043f),Burn));
+        Mist->SetStartDistance(2100);
+        double Distance=std::abs(Run.x-Run.map.bridgeX);
+        float Spray=float(std::clamp((800-Distance)/440.,0.,1.));
+        if(Run.map.jungle && Spray>0)
+        {
+            Sun->SetLightColor(FMath::Lerp(FLinearColor(1,.36f,.11f),FLinearColor(.58f,.92f,1),Spray));
+            Mist->SetFogInscatteringColor(FMath::Lerp(FLinearColor(.53f,.13f,.043f),FLinearColor(.12f,.41f,.59f),Spray));
+            Mist->SetStartDistance(2100-440*Spray);
+        }
+    }
     if(Climate==0) return;
     float Flash=0;
     if(Climate==1)
