@@ -3,6 +3,7 @@
 #include "GameFramework/GameModeBase.h"
 #include "GameFramework/HUD.h"
 #include "Run.h"
+#include "Series.h"
 #include "GaleMode.generated.h"
 
 class ACameraActor;
@@ -25,9 +26,16 @@ class AGaleMode : public AGameModeBase
 public:
     AGaleMode();
     virtual void BeginPlay() override;
+    virtual void EndPlay(const EEndPlayReason::Type Reason) override;
     virtual void Tick(float Seconds) override;
     Gale::Run Run;
     bool Frozen=false;
+    int32 LevelNumber() const {return Series.index(Series.current)+1;}
+    double FinishSeconds() const { return AfterGoal; }
+    int32 PreviousBest=0;
+    UPROPERTY() TObjectPtr<class UFont> BoardFont;
+    FString RecordPath;
+    bool RankedFinish=false;
     FString Message;
     double MessageUntil=0;
 private:
@@ -38,7 +46,9 @@ private:
     UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> Squall;
     UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> Clouds;
     UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> MeadowSky;
+    TSharedPtr<class FMeadowViewExtension,ESPMode::ThreadSafe> MeadowView;
     UPROPERTY() TObjectPtr<UProceduralMeshComponent> MeadowBackdrop;
+    UPROPERTY() TObjectPtr<UProceduralMeshComponent> MeadowLand;
     UPROPERTY() TObjectPtr<UProceduralMeshComponent> Bolt;
     bool Flashes=true;
     int32 Climate=0;
@@ -61,6 +71,11 @@ private:
     UPROPERTY() TObjectPtr<UProceduralMeshComponent> Pool;
     UPROPERTY() TArray<TObjectPtr<UProceduralMeshComponent>> SpringHeads;
     UPROPERTY() TObjectPtr<UProceduralMeshComponent> StudioPole;
+    UPROPERTY() TObjectPtr<UProceduralMeshComponent> FinishBoard;
+    UPROPERTY() TObjectPtr<UProceduralMeshComponent> FinishSmile;
+    UPROPERTY() TArray<TObjectPtr<UProceduralMeshComponent>> CheckLights;
+    double FinishSpeed=0,FinishX=0,FinishZ=0;
+    int FinishDir=1;
     UPROPERTY() TObjectPtr<UProceduralMeshComponent> StudioBoss;
     UPROPERTY() TArray<TObjectPtr<UProceduralMeshComponent>> Props;
     UPROPERTY() TArray<TObjectPtr<UProceduralMeshComponent>> Bullets;
@@ -84,8 +99,15 @@ private:
     UProceduralMeshComponent* Model(const Gale::Art::Mesh& Geometry,bool Water=false,UMaterialInterface* Terrain=nullptr,bool Horizontal=false);
     void DressCoast(const Gale::Art::Garden& Vista);
     void Notice(const FString& Text);
-    void LoadTrack(int32 Slot);
+    Gale::Series Series;
+    bool ReadSeries();
+    void LoadTrack(int32 Slot,int32 Level=-1);
     void ResetView();
+    TSharedPtr<struct FGaleMusic> Music;
+    FString MusicChoice;
+    void StartMusic();
+    void UpdateMusic(float Delta);
+    void MusicLife();
     void BuildCoast();
     void Present(float Seconds);
     void Emit();

@@ -15,7 +15,7 @@ bool airSkill=false, miniCleared=false;
 bool mini() const { return map.jungle && !miniCleared && x<map.second; }
 double arenaEnd() const { return map.jungle ? arenaCenter()+352 : map.finish; }
 
-int bankSlip=0;
+int bankSlip=0,returnRoll=0;
 int launchTime=0, springIndex=-1, springTick=-100;
 struct Shot { Point p; double dx,dz; int life; int delay=0,owner=-1; };
 std::vector<Shot> shots;
@@ -429,8 +429,11 @@ void solidContacts(double old,double before,bool walk)
                 double edge=right?lo:hi;
                 // Walk across continuous top samples, including the near
                 // vertical end of a quarter pipe. Test real steps separately.
-                bool ramp=false;
-                if(walk){
+                // Bridge sag and rounded endpoints leave small steps.
+                // Check the whole overlapping top, not just the low tip
+                // of a tall wedge. Airborne side impacts remain solid.
+                bool ramp=walk && std::max(d.height(l,0,0),d.height(r,0,0))<=before+10.;
+                if(walk && !ramp){
                     int k=int(i),dir=right?1:-1;
                     for(;;){
                         const auto& part=map.decks[k];
@@ -438,11 +441,23 @@ void solidContacts(double old,double before,bool walk)
                         if(k==support || (std::abs(edgeX-old)<=half+17 && std::abs((right?part.a:part.b)-before)<.01)){
                             ramp=true;break;
                         }
-                        if((edgeX-old)*dir<0 || k-dir<0 || k-dir>=int(map.decks.size()))break;
-                        const auto& prev=map.decks[k-dir];
-                        if(!prev.block() || std::abs(edgeX-(right?prev.right:prev.left))>.001 ||
-                           std::abs(right?prev.b-part.a:prev.a-part.b)>.001)break;
-                        k-=dir;
+                        if((edgeX-old)*dir<0)break;
+                        k=map.neighbor(k,-dir);
+                        if(k<0)break;
+                    }
+                }
+                // A tapered polygon end can lie underneath another floor
+                // which continues to the same corner. Check the actual
+                // walking surface at the point that would stop the body.
+                if(!ramp && walk && support>=0 && map.decks[support].block()){
+                    int dir=right?1:-1;
+                    for(int k=support;k>=0;k=map.neighbor(k,dir)){
+                        const auto& floorPart=map.decks[k];
+                        if(edge>=floorPart.left && edge<=floorPart.right){
+                            ramp=floorPart.height(edge,0,0)+.01>=d.height(edge,0,0);
+                            break;
+                        }
+                        if((edge-(right?floorPart.right:floorPart.left))*dir<0)break;
                     }
                 }
                 if(!ramp){
@@ -519,6 +534,17 @@ void solidContacts(double old,double before,bool walk)
         }
         if(!rise && before+head<=b.z-15 && z+head>b.z-15 && vz>0) bump[i]=ticks;
         slab(b.x-15,b.x+15,b.z+15,b.z-15,0,0);
+    }
+    // Do not let air steering plant the feet halfway up a vertical
+    // continuation. A short launch must land back on the curved surface.
+    if(!walk)for(const auto& f:map.fillets){
+        int dir=f.exitRight>1.43?1:f.exitLeft>1.43?-1:0;
+        if(!dir)continue;
+        double end=dir>0?f.right:f.left;
+        if((old-end)*dir<=0 && (x-end)*dir>=0 &&
+           map.ground(end+dir*1.01)>z+1 && map.ground(end-dir*.00001)<map.ground(end+dir*1.01)-10){
+            x=end-dir*.01;vx=0;
+        }
     }
     // A cliff must not snap the player to its top on a single step.
     if(walk && support<0 && std::abs(map.ground(old)-before)<1){
@@ -627,6 +653,10 @@ void hillStep(Input in)
             }
         }
     }
+    if(returnRoll>0){
+        if(!grounded || support>=0 || buffer || in.down || std::abs(vx)<.5)returnRoll=0;
+        else {--returnRoll;in.direction=0;}
+    }
     if(bankSlip>0)
     {
         --bankSlip;
@@ -639,6 +669,15 @@ void hillStep(Input in)
     }
     double old=x,before=z;
     bool walk=grounded;
+    // Gravity on a quarter pipe is integrated by height below. Applying
+    // normal walking or rolling drag here would count the incline twice.
+    const Course::Fillet* pipe=nullptr;
+    if(walk && support<0 && std::abs(map.ground(old)-before)<1){
+        for(const auto& f:map.fillets)
+            if(old>=f.left && old<=f.right && (f.exitRight>1.43 || f.exitLeft>1.43)){
+                pipe=&f;break;
+            }
+    }
     double limit=submerged()?3.:shoes?12.:6.;
     if(grounded)
     {
@@ -663,6 +702,9 @@ void hillStep(Input in)
             if(map.jungle && in.direction*forward>=0 && in.direction*vx<0) vx=forward;
             walk=false;
         }
+        else if(pipe && (std::abs(vx)>.01 || std::abs(tilt)>.12)){
+            skid=false;
+        }
         else
         {
             double slope=std::sin(tilt);
@@ -671,7 +713,7 @@ void hillStep(Input in)
             if((map.jungle || map.workshop) && !rolling && slope*in.direction>0 && std::abs(vx)<3)
                 slope=std::clamp(slope,-.25,.25);
             skid=(!rolling && vx*in.direction<-4);
-            vx-=slope*(rolling ? (vx*slope<0 ? .3125 : .078125) : .125);
+            vx-=slope*(rolling && !returnRoll ? (vx*slope<0 ? .3125 : .078125) : .125);
             if(rolling || !in.direction)
             {
                 double friction=rolling ? .0234375+(vx*in.direction<0?.125:0.) : .046875;
@@ -710,10 +752,8 @@ void hillStep(Input in)
             double distance=std::abs(end-x)/cosine;
             if(remaining<=distance){x+=dir*remaining*cosine;break;}
             x=end;remaining-=distance;
-            int k=surface+dir;
-            if(k<0 || k>=int(map.decks.size()) || !map.decks[k].block() ||
-                std::abs(end-(dir>0?map.decks[k].left:map.decks[k].right))>.001 ||
-                std::abs(dir>0?part.b-map.decks[k].a:part.a-map.decks[k].b)>.001){
+            int k=map.neighbor(surface,dir);
+            if(k<0){
                 x+=dir*remaining*cosine;surface=-1;break;
             }
             // A sharp convex break cannot supply the force needed to keep
@@ -856,40 +896,59 @@ void hillStep(Input in)
             followLoop(ring);return;
         }
     }
-    if(walk && support<0 && std::abs(map.ground(old)-before)<1){
-        // Consume speed along the quarter pipe, including its last nearly
-        // vertical sample. Release just outside a stacked vertical wall.
-        for(const auto& f:map.fillets){
-            int dir=f.exitRight>1.43?1:f.exitLeft>1.43?-1:0;
-            if(!dir || vx*dir<=0 || old<f.left || old>f.right)continue;
-            double end=dir>0?f.right:f.left;
-            double foot=end-dir*.00001;
-            double lip=map.ground(foot);
-            if(std::abs(vx)<7 && std::abs(map.angle(old))>.86){
-                vx=-dir*2.5;rolling=true;bankSlip=16;x=old;break;
-            }
-            double distance=std::abs(vx);
-            auto it=std::upper_bound(map.profile.begin(),map.profile.end(),old,
-                [](double at,Point pt){return at<pt.x;});
-            double at=old,level=before;
-            if(dir<0 && it!=map.profile.begin())--it;
-            while(it!=map.profile.end()){
-                double nextX=dir>0?std::min(it->x,foot):std::max(it->x,foot);
-                double nextZ=map.ground(nextX);
-                double length=std::hypot(nextX-at,nextZ-level);
-                if(length>distance){
-                    x=at+(nextX-at)*distance/length;break;
-                }
-                if(nextX==foot){
-                    x=end-dir*.01;z=lip;vz=std::abs(vx);vx=0;
+    if(walk && pipe){
+        // Integrate one tick along the sampled arc. Each straight sample
+        // has constant tangential acceleration, including at a reversal.
+        int uphill=pipe->exitRight>1.43?1:-1;
+        double time=1,at=old;
+        const double gravity=submerged()?.065:.12;
+        for(size_t step=0;time>1e-8 && step<=map.profile.size()*2+2;++step){
+            int dir=vx>0?1:vx<0?-1:-uphill;
+            double end=dir>0?pipe->right:pipe->left;
+            double foot=end-(dir==uphill?dir*.00001:0.);
+            if((foot-at)*dir<=1e-8){
+                if(dir==uphill){
+                    x=end-dir*.01;z=map.ground(foot);vz=std::abs(vx);vx=0;
                     grounded=rolling=attack=false;tilt=0;support=-1;grace=launchTime=0;
                     return;
                 }
-                distance-=length;at=nextX;level=nextZ;
-                if(dir<0 && it==map.profile.begin())break;
-                it+=dir;
+                // Keep the downhill roll through a nearby spring runway.
+                // Holding forward must not brake the return before the pad.
+                // Jump or down cancels it, and slopes still cost energy.
+                for(size_t i=0;i<map.pads.size();++i){
+                    double gap=(at-map.pads[i])*uphill;
+                    if(gap>0 && gap<240 && uphill*std::sin(map.padAngle(i))>.9999 &&
+                       std::abs(map.springZ[i]-map.ground(at))<48 && std::abs(vx)>3){
+                        rolling=true;returnRoll=70;break;
+                    }
+                }
+                x=at+vx*time;break;
             }
-            break;
+            auto it=std::upper_bound(map.profile.begin(),map.profile.end(),at,
+                [](double px,Point pt){return px<pt.x;});
+            double next=foot;
+            if(dir>0 && it!=map.profile.end())next=std::min(next,it->x);
+            if(dir<0){
+                while(it!=map.profile.begin() && (it-1)->x>=at)--it;
+                if(it!=map.profile.begin())next=std::max(next,(it-1)->x);
+            }
+            double dz=map.ground(next)-map.ground(at);
+            double distance=std::hypot(next-at,dz);
+            double acceleration=-gravity*dz/distance;
+            double speed=std::abs(vx);
+            double dt=acceleration<0?std::min(time,speed/-acceleration):time;
+            double travel=dt*(speed+.5*acceleration*dt);
+            if(travel>=distance){
+                double out=std::sqrt(std::max(0.,speed*speed+2*acceleration*distance));
+                time-=2*distance/(speed+out);
+                at=next;vx=dir*out;
+            }else{
+                at+=(next-at)*travel/distance;
+                vx=dir*(speed+acceleration*dt);
+                if(dt<time){vx=-uphill*1.e-7;rolling=true;bankSlip=16;}
+                time-=dt;
+            }
+            x=at;
         }
     }
     if(walk && std::abs(vx)>=3){
@@ -924,6 +983,16 @@ void hillStep(Input in)
     // anchor. Only entering the outward face can fire the spring.
     double springFloor=-1e9;
     for(size_t i=0;i<map.pads.size();++i){
+        if(std::cos(map.padAngle(i))<-.9999){
+            const double face=map.springZ[i]-17,head=rolling || attack?28.:38.;
+            if(!cooldown && vz>0 && before+head<=face && z+head>=face && std::abs(x-map.pads[i])<22){
+                z=face-head;
+                vz=-(i<map.springPower.size()?map.springPower[i]:10.);
+                grounded=false;support=-1;springIndex=int(i);springTick=ticks;cooldown=18;
+                events.push_back({Cue::Jump,center()});
+            }
+            continue;
+        }
         double dir=std::sin(map.padAngle(i));
         if(std::abs(dir)<.9999)continue;
         double top=map.springZ[i]+26,base=top-32;
@@ -931,7 +1000,9 @@ void hillStep(Input in)
         double from=(old-map.pads[i])*dir,to=(x-map.pads[i])*dir;
         double face=16+half,back=-2-half;
         if(to<back || to>face)continue;
-        if(before>=top-(walk?3.:.01) && (walk || (vz<=0 && z<=top))){
+        // Use the ordinary step allowance on the casing. An airborne
+        // landing must cross the top before it can count as a tread.
+        if(before>=top-(walk?10.:.01) && (walk || (vz<=0 && z<=top))){
             springFloor=std::max(springFloor,top);continue;
         }
         if(before+head<=base && z+head>base){
@@ -942,7 +1013,7 @@ void hillStep(Input in)
             x=map.pads[i]+dir*face;
             if(!cooldown){
                 grounded=attack=false;rolling=true;support=-1;tilt=vz=0;
-                springIndex=int(i);springTick=ticks;cooldown=18;launchTime=14;
+                springIndex=int(i);springTick=ticks;cooldown=18;launchTime=14;returnRoll=0;
                 vx=dir*(i<map.springPower.size()?map.springPower[i]:10);
                 facing=dir>0?1:-1;events.push_back({Cue::Jump,center()});return;
             }
@@ -1054,7 +1125,13 @@ void hillStep(Input in)
             vz=7.5;grounded=false;attack=true;support=-1;airSkill=false;
             return;
         }
-        if(!walk) rolling=in.down && std::abs(vx)>.6;
+        // A horizontal spring can be a few pixels above its runway.
+        // Preserve the launch roll on touchdown even with reverse input.
+        if(!walk){
+            bool sideLaunch=rolling && springIndex>=0 && ticks>=springTick && ticks-springTick<=18 &&
+                std::abs(std::sin(map.padAngle(springIndex)))>.9999;
+            rolling=(in.down || sideLaunch) && std::abs(vx)>.6;
+        }
         for(size_t i=0;i<map.loops.size();++i)
         {
             auto l=map.loops[i];
@@ -1081,7 +1158,7 @@ void hillStep(Input in)
         tilt=0;
     }
     for(size_t i=0;i<map.pads.size();++i)
-        if(!cooldown && std::abs(std::sin(map.padAngle(i)))<.9999 && std::abs(map.pads[i]-x)<(map.padAngle(i)?22:16) &&
+        if(!cooldown && std::cos(map.padAngle(i))>-.9999 && std::abs(std::sin(map.padAngle(i)))<.9999 && std::abs(map.pads[i]-x)<(map.padAngle(i)?22:16) &&
            std::abs(z-map.springZ[i])<24 && (vz<=0 || map.padAngle(i)!=0))
         {
             grounded=rolling=attack=false;

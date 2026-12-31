@@ -74,3 +74,15 @@ build('Edges',{finish:1500,items:[
  {t:'wall',x:200,y:0,closed:true,nodes:[[0,0],[232.65,-2.45,-18],[316.59,47.73],[401.91,47.74],[403.58,-177.7],[0,-178]]},
  {t:'spring',x:900,y:-250,a:19,angle:90},{t:'spring',x:1100,y:-250,a:19,angle:-90}
 ]});
+
+{
+ const assert=require('node:assert/strict');
+ const sample={finish:768,items:[{t:'ground',x:0,y:0},{t:'ground',x:768,y:0}]};
+ const base=compile(sample);
+ for(const music of ['04. Emerald Hill Zone Act 1.mp3','Night Ride.MP3','-']){
+  assert.equal(compile({...sample,music}),base+'music '+music+'\n');
+ }
+ for(const music of ['../test.mp3','track.mp3\nend','13. Boss.mp3','15. Power.mp3','16. Finish.mp3','17. Life.mp3']){
+  assert.throws(()=>compile({...sample,music}),/level MP3/);
+ }
+}

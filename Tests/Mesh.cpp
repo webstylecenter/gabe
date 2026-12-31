@@ -12,6 +12,16 @@ int main()
     data<<stream.rdbuf();
     Course c;
     assert(Course::read(data.str(),c).empty());
+    {
+        Course meadow;
+        meadow.environment=3;
+        meadow.workshop=true;
+        meadow.falls={{120,-80,53},{232,-80,53}};
+        Garden curtains(606);
+        curtains.waterfalls(meadow);
+        assert(curtains.m.vertices.size()==2*57*39);
+        for(auto& v:curtains.m.vertices) assert(v.paint.rough>.15);
+    }
     size_t vertices=0,triangles=0,parts=0;
     auto inspect=[&](const Mesh& m)
     {

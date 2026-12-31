@@ -1,5 +1,3 @@
-// Coordinates are in projected gameplay units. Each landscape band
-// advances at its own rate so distant features stay stable during jumps.
 struct MeadowField {
     float hash(float2 p) {
         float3 v=frac(p.xyx*float3(.1031,.103,.0973));
@@ -27,17 +25,76 @@ struct MeadowField {
         float mass=fb(p*.037)+.17*fb(p*.17);
         return mass-.51+min((y-4)*.036,(tower-y)*.014);
     }
-    float ridge(float x,float seed){
-        return fb(float2(x*.012,seed))+.18*fb(float2(x*.058,seed+7));
-    }
 };
 MeadowField g;
-float x=Coords.x,y=Coords.y-10.+clamp(MoveZ*.038,-12.,14.);
+if(Band.x>8000.)return 2.25*Slope.rgb*Slope.rgb;
+float x=Coords.x,y=Coords.y-10.;
 float h=y-40.;
+float3 pos=float3(Coords,Altitude.x*52.);
+float3 normal=normalize(Slope.rgb*2.-1.);
+float lightLevel=saturate(dot(normal,normalize(float3(-.69,-.38,.73))));
+float d=Band.x;
+if(Coords.y>600.){
+    float2 q=Coords;
+    float z=pos.z+250.;
+    float elevation=d-4096.;
+    float slow=g.fb(q*float2(.004,.006)+Clock*.015);
+    float wave=g.n(q*float2(.045,.065)+float2(.22,-.55)*Clock+slow*4.);
+    float3 sea=lerp(float3(.016,.36,.68),float3(.009,.83,.85),(1.-smoothstep(1930.,4100.,q.y))*(.63+.62*slow));
+    sea+=float3(.07,.14,.17)*(wave-.42);
+    sea+=smoothstep(.81,.985,wave)*float3(.95,1.15,1.25)*(1.-smoothstep(2700.,5500.,q.y));
+    if(d>3000.){
+        // Shallow submerged shelves, broken reflections and wet rock.
+        float shelf=elevation+10.*(wave-.5)+15.*(slow-.5);
+        float3 shallows=lerp(sea,float3(.09,.55,.57),.78*smoothstep(-106.,-28.,shelf));
+        shallows=lerp(shallows,float3(.082,.24,.25),smoothstep(-35.,0.,shelf)*(.52+.48*wave));
+        if(shelf< -18.)return 1.55*shallows;
+        float2 stone=float2(x+.38*z,q.y+z*.91);
+        float fault=g.fb(stone*.011);
+        float strata=g.fb(float2(x*.018,z*.14+x*.004+fault*3.));
+        float scree=g.fb(stone*.105);
+        float groove=g.fb(float2((x+z*.52+fault*57.)*.054,z*.008));
+        float cloudShade=smoothstep(.35,.68,g.fb(q*.0016));
+        float sun=saturate(1.22*lightLevel-.13+.47*(fault-.5)-.29*cloudShade+.24*(groove-.5));
+        float3 rock=lerp(float3(.094,.119,.191),float3(1.16,1.06,.92),sun);
+        rock*=.47+.46*strata+.47*scree+.48*(groove-.5);
+        float3 pine=lerp(float3(.006,.042,.044),float3(.18,.31,.062),sun);
+        pine*=.41+.84*scree+.45*fault;
+        float bare=smoothstep(119.,208.,z+156.*(fault-.5)+161.*(1.-normal.z)+81.*(groove-.5));
+        rock=lerp(pine,rock,bare);
+        rock+=float3(.61,.57,.51)*smoothstep(395.,528.,z+167.*(strata-.5))*smoothstep(.57,.89,normal.z);
+        float haze=.069+.35*smoothstep(3580.,7800.,q.y)+.11*exp(-abs(z)*.013);
+        rock=lerp(rock,float3(.32,.54,.79),haze);
+        rock=lerp(float3(.25,.22,.155)*(.65+scree),rock,smoothstep(1.,23.,shelf));
+        float foamLine=(1.-smoothstep(1.,10.,abs(shelf+3.)))*smoothstep(.27,.73,wave);
+        return 1.55*(lerp(shallows,rock,smoothstep(-9.,9.,shelf))+.54*foamLine);
+    }
+    if(d< -220.)return sea*1.55;
+    float wash=g.fb(q*.017+float2(0,Clock*.21));
+    float surf=d+42.*(wash-.5)+13.*sin(Clock*1.36+x*.009);
+    float3 sand=lerp(float3(.42,.73,.81),float3(1.59,1.41,.98),smoothstep(-8.,136.,surf));
+    sand+=.11*(g.n(q*.76)-.5)+.22*(wash-.5);
+    float lace=g.n(q*float2(.086,.22)+Clock*.23);
+    float foam=1.-smoothstep(1.,16.+14.*lace,abs(surf));
+    foam+=.74*(1.-smoothstep(0.,16.,abs(surf+63.-24.*wash)))*smoothstep(.14,.64,lace);
+    foam+=.38*(1.-smoothstep(1.,12.,abs(surf+133.-33.*wash)))*smoothstep(.24,.64,lace);
+    float3 beach=lerp(sea,sand,smoothstep(-43.,12.,surf));
+    beach=lerp(beach,float3(1.89,2.,2.),saturate(foam));
+    float fringe=d-298.+64.*(g.fb(q*.009)-.5);
+    if(fringe< -10.)return beach*1.55;
+    // Rotated, warped grass noise under the upright wildflowers.
+    float patch=g.fb(q*.012);
+    float2 field=float2(.81*x-.59*q.y,.59*x+.81*q.y)+patch*16.;
+    float blade=g.n(field*.53);
+    float clover=g.n(float2(field.x+field.y,field.y-field.x)*.23);
+    float3 grass=lerp(float3(.005,.117,.018),float3(.31,.78,.024),saturate(1.45*patch+.56*blade+.39*clover-.64));
+    grass*=.63+.62*lightLevel;
+    return 1.55*lerp(beach,grass,smoothstep(-6.,7.,fringe+9.*(blade-.5)));
+}
 float3 sky=lerp(float3(.33,1.09,1.65),float3(.003,.31,1.12),smoothstep(-6.,86.,h));
 float3 color=sky;
 if(h> -4.){
-    float2 p=float2(x+MoveX*.038-Clock*.85,h);
+    float2 p=float2(x+MoveX*(460./14000.)-Clock*.85,h);
     float cirrus=g.fb(p*float2(.013,.12)+13.);
     color+=smoothstep(.59,.82,cirrus)*float3(.36,.3,.2);
     // Sunlit billows with a cool, recessed shadow and a narrow bright rim.
@@ -49,96 +106,11 @@ if(h> -4.){
     puff+=float3(.9,.76,.53)*smoothstep(.03,.24,cl-lit)*(1.-smoothstep(.04,.31,cl));
     color=lerp(color,puff,smoothstep(-.021,.024,cl));
     color=lerp(color,float3(.79,1.15,1.37),.58*(1.-smoothstep(0.,18.,h)));
-    // Two distant ranges, cool aerial haze and sun-facing spurs.
-    [unroll] for(int k=0;k<2;k++){
-        float u=x+MoveX*(.07+.047*k)+149*k;
-        float crest=g.ridge(u,3.8+12*k);
-        float tall=(k==0?61.:39.)*(.72+.29*sin(.013*u+2.));
-        float r=tall*max(.04,crest-.19)-k*3.;
-        float spur=u+h*.79+3.*g.fb(float2(u,h)*.15);
-        float fold=g.fb(float2(spur*.115,h*.037));
-        float vein=g.fb(float2(spur*.32,h*.155));
-        float shade=saturate((crest-g.ridge(u-3.,3.8+12*k))*7.+fold*1.35+.44*vein-.45);
-        float3 rock=lerp(float3(.018,.19,.38),float3(.34,.69,.77),shade);
-        rock=lerp(rock,float3(.45,.86,1.),(k==0?.36:.12)+.36*exp(-abs(h)*.17));
-        color=lerp(color,rock,1.-smoothstep(r-.25,r+.25,h));
-    }
-}
-// Sheltered turquoise bay. Ripple spacing shortens towards the horizon.
-float ocean=40.-y;
-if(ocean>0.){
-    float2 w=float2(x+.19*MoveX,ocean);
-    float slow=g.fb(float2(w.x*.016,w.y*.053+Clock*.04));
-    float wave=g.n(float2(w.x*.14+Clock*.32,w.y*1.9+slow*4-Clock*.65));
-    float glint=g.n(float2(w.x*.26-Clock*.43,w.y*3.+Clock*.9));
-    color=lerp(float3(.012,.29,.61),float3(.014,.84,.83),smoothstep(0.,35.,ocean)*(.58+.65*slow));
-    color+=float3(.06,.12,.15)*(wave-.4);
-    color+=smoothstep(.77,.96,.62*wave+.38*glint)*float3(1.55,1.67,1.8);
-    color+=float3(.14,.28,.33)*exp(-ocean*.4);
-}
-// An undulating headland covered in sunlit grass, with terraced ochre bluffs.
-float u=x+MoveX*.235-340.;
-float green=sin(u*.011-.32)+.37*sin(.029*u+1.);
-float farEdge=37.6+1.6*green+g.n(float2(u*.04,3.));
-float hill=farEdge+max(0.,green+.23)*(17.+g.n(float2(u*.018,1.))*3.);
-float ledges=g.n(float2(u*.031,22.))+.4*g.n(float2(u*.11,4.));
-float cliff=hill-11.+max(0.,green-.35)*13.+floor(6.*ledges)*2.2-5.;
-float erosion=g.n(float2(u*.64,y*.12));
-cliff+=erosion*1.2;
-if(y>farEdge && y<cliff && green>.1){
-    float crack=g.n(float2(u*.36+erosion*.15,y*.04));
-    float band=g.n(float2(u*.02,y*.65));
-    color=lerp(float3(.22,.072,.036),float3(1.33,.55,.09),.02+.72*crack+.26*band+.16*erosion);
-    color=lerp(color,float3(.33,.56,.67),.18);
-    if(cliff-y<1.1)color=float3(.48,.75,.05)*(.55+.55*crack);
-}
-if(y>=farEdge && y<hill && green>-.3){
-    float f=g.fb(float2(u*.061,y*.09));
-    color=lerp(float3(.013,.21,.17),float3(.31,.72,.093),saturate(.53+.33*cos(u*.04)+.86*(f-.5)));
-    color+=float3(.04,.095,.105)+float3(.065,.08,.008)*g.n(float2(u*1.6,y*2.));
-    float speck=g.hash(floor(float2(u*2.,y*4.)));
-    color=lerp(color,float3(1.,.86,.13),.54*smoothstep(.86,1.,speck)*smoothstep(.2,.6,f));
-    if(y-farEdge<.42)color=float3(.81,.8,.54);
-}
-// Sweeping S-shaped shoreline and a pale, reflective strip of wet sand.
-float coastX=x+MoveX*.35-512.;
-float shore=15.+17.*sin(.009*coastX-.48)+4.8*sin(coastX*.026)+2.5*sin(coastX*.047+.63);
-float meadow=shore-12.+4.*sin(coastX*.021)+3.*sin(coastX*.042);
-float2 q=float2(coastX,y);
-if(y<shore+10.){
-    float wash=g.fb(q*float2(.053,.21)+float2(0,Clock*.22));
-    float d=y-shore+4.3*(wash-.5)+1.2*sin(Clock*1.4+coastX*.037);
-    float grain=g.n(q*2.7);
-    float3 sand=lerp(float3(1.56,1.39,.94),float3(.48,.75,.81),smoothstep(-12.,0.,d));
-    sand+=.097*(grain-.5)+.22*(wash-.5);
-    color=lerp(sand,color,smoothstep(-1.,4.,d));
-    float crest=abs(d);
-    float lace=g.n(q*float2(.35,1.8)+Clock*.15);
-    float froth=1.-smoothstep(.08,1.1+lace,crest);
-    froth+=.66*(1.-smoothstep(.08,.84,abs(d-4.1-1.5*wash)))*smoothstep(.31,.63,lace);
-    froth+=.38*(1.-smoothstep(.15,.83,abs(d-7.5-2.*wash)))*smoothstep(.24,.54,lace);
-    color+=float3(.18,.24,.21)*smoothstep(.32,.68,wash)*exp(-abs(d)*.22);
-    color=lerp(color,float3(1.82,1.98,1.93),saturate(froth));
-}
-// Patches of clover, buttercups and daisies get larger towards the viewer.
-if(y<meadow+2.){
-    float2 field=float2(coastX,y);
-    float patch=g.fb(field*float2(.037,.096));
-    float blade=g.n(field*float2(1.86,.8));
-    float fringe=meadow+1.1*blade+2.5*(patch-.5);
-    float3 grass=lerp(float3(.008,.126,.024),float3(.27,.75,.034),saturate(1.5*patch+.48*blade-.43));
-    grass+=.11*float3(1,.8,.08)*exp(-abs(fringe-y)*.27);
-    float2 cell=field*float2(.68,1.16)+float2(blade,.73*patch);
-    float seed=g.hash(floor(cell));
-    float2 delta=frac(cell)-float2(.21+.55*seed,.2+.58*g.hash(floor(cell)+15.));
-    float floret=(1.-smoothstep(.08,.29,length(delta)))*smoothstep(.6,.81,seed+.39*(patch-.4));
-    grass=lerp(grass,seed>.91?float3(1.6,1.55,1.34):float3(1.84,1.19,.015),floret);
-    color=lerp(color,grass,1.-smoothstep(fringe-.4,fringe+.4,y));
 }
 // Small gulls drift across the bay at different heights.
 if(h>8. && h<36.){
     [unroll] for(int j=0;j<4;j++){
-        float bx=frac((x+.08*MoveX-Clock*3.+92.+j*13.)/510.+.5)*510.-255.;
+        float bx=frac((x+.067*MoveX-Clock*3.+92.+j*13.)/510.+.5)*510.-255.;
         float by=h-23.-7.*sin(j*3.86+1.)-1.6*sin(.92*Clock+j);
         float wing=abs(bx)/(3.6+.5*j);
         float arc=1.5*wing*(1.9-wing*1.6)+.7*wing*sin(Clock*2.6+j);

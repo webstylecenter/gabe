@@ -295,6 +295,8 @@ function compile(m){
   parts+=[1,21,28].includes(k)?w/16:k===9?8:1;decks++;
  }
  if(decks>1400||parts>2900||rows.length>19999)throw Error('Too many objects in one course.');
- return ['Atelier1 '+Number(!!m.island)+' '+m.finish,...rows,'end',''].join('\n');
+ const music=m.music||'';
+ if(music!=='-'&&music&&(typeof music!=='string'||!/^([^\\/:*?"<>|\x00-\x1f]+)\.mp3$/i.test(music)||/^(13|15|16|17)(?!\d)/.test(music)))throw Error('Choose a level MP3 from Content/Music');
+ return ['Atelier1 '+Number(!!m.island)+' '+m.finish,...rows,'end',...(music?['music '+music]:[]),''].join('\n');
 }
 if(typeof module!=='undefined')module.exports=compile;

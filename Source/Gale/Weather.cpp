@@ -9,6 +9,130 @@
 #include "Materials/MaterialInterface.h"
 #include "ProceduralMeshComponent.h"
 
+namespace
+{
+// Depth is measured from the normal gameplay camera. Keep the land fixed
+// along the course so perspective, including occlusion, drives parallax.
+Gale::Art::Mesh BuildBay(double length)
+{
+    using namespace Gale::Art;
+    Mesh mesh;
+    mesh.mapped=true;
+    auto strip=[&](double margin,double step,int rows,auto sample){
+        int columns=int(std::ceil((length+2*margin)/step))+1;
+        for(int j=0;j<rows;++j){
+            for(int i=0;i<columns;++i){
+                double x=i*step-margin;
+                auto [depth,height,band]=sample(x,j);
+                int v=mesh.vertex({x,depth-460,height},up,{0xffffff,.68,0,band});
+                mesh.vertices.back().u=x;
+                mesh.vertices.back().v=depth;
+                if(i && j){
+                    mesh.tri(v-columns-1,v-columns,v);
+                    mesh.tri(v-columns-1,v,v-1);
+                }
+            }
+        }
+    };
+    // UV1 stores signed distance to the beach. The sea stays level even
+    // where the coastline curves away from the viewer.
+    strip(4800,24,57,[](double x,int j){
+        double shore=2050+290*std::sin(x*.0031)+116*std::sin(x*.0076+.6)+52*std::sin(x*.014);
+        double depth=j<=48 ? 650+(shore-650)*j/48. : shore+(3200-shore)*(j-48)/8.;
+        double inland=shore-depth;
+        double dune=FMath::SmoothStep(295.,710.,inland);
+        double roll=std::sin(.009*x+.004*depth)*14+std::sin(.017*x-.011*depth)*7
+                    +22*FMath::PerlinNoise2D(FVector2D(x/154.,depth/122.));
+        double height=-250+12*FMath::SmoothStep(0.,240.,inland)+dune*(18+roll*.81)
+                      -119*(1.-FMath::SmoothStep(650.,1050.,depth));
+        return Vec{depth,height,inland};
+    });
+    // One continuous seabed. The signed elevation survives in UV1 even
+    // where submerged vertices have been flattened to the water surface.
+    strip(7680,24,226,[](double x,int j){
+        double depth=3200+j*24.;
+        auto noise=[&](double scale){return double(FMath::PerlinNoise2D(FVector2D(x/scale+12.7,depth/scale)));};
+        double foothills=std::exp(-FMath::Square((depth-4070+160*noise(450))/490.));
+        double spine=std::exp(-FMath::Square((depth-6840+440*std::sin(x*.002))/980.));
+        double erosion=std::abs(noise(690)+.41*noise(291)+.15*noise(114)+.065*noise(48));
+        double summit=503+332*noise(1450)+121*std::sin(x*.0038);
+        double height=-145+foothills*(113+134*std::sin(x*.0025)+116*noise(344)+46*noise(114))
+                      +spine*(169+summit*std::max(.08,1.-.77*erosion)+62*noise(120)+18*noise(48))
+                      +135*std::exp(-FMath::Square((depth-5480)/665.))*(1.+noise(375));
+        return Vec{depth,std::max(0.,height)-250.,4096.+height};
+    });
+    // Average adjacent face normals to soften the ridges without losing
+    // the silhouette. Store the terrain-space normal in linear vertex RGB.
+    for(auto& v:mesh.vertices) v.n={0,0,0};
+    for(size_t i=0;i<mesh.indices.size();i+=3){
+        auto& a=mesh.vertices[mesh.indices[i]];
+        auto& b=mesh.vertices[mesh.indices[i+1]];
+        auto& c=mesh.vertices[mesh.indices[i+2]];
+        Vec n=(b.p-a.p).cross(c.p-a.p).unit();
+        a.n=a.n+n;
+        b.n=b.n+n;
+        c.n=c.n+n;
+    }
+    for(auto& v:mesh.vertices){
+        v.n=v.n.unit();
+        auto encode=[](double n){return uint32_t(127.5+127.5*n);};
+        v.paint.rgb=(encode(v.n.x)<<16)|(encode(v.n.y)<<8)|encode(v.n.z);
+    }
+    return mesh;
+}
+
+// Sample the rendered triangles directly so roots stay on the dunes.
+// Separate patches allow Unreal to cull flowers outside the camera.
+template<class Emit>
+void PlantBay(const Gale::Art::Mesh& ground,double length,Emit emit)
+{
+    using namespace Gale::Art;
+    FRandomStream random(71633);
+    auto rnd=[&](){return double(random.FRand());};
+    std::vector<Mesh> patches(int(length/600)+6);
+    constexpr Paint stem{0x336412,.7,0,8192},blade{0x77ad17,.7,0,8192};
+    for(size_t i=0;i<ground.indices.size();i+=3){
+        auto& a=ground.vertices[ground.indices[i]];
+        if(a.paint.glow>3000) break;
+        if(a.paint.glow<270 || a.u< -1500 || a.u>length+1500) continue;
+        auto& m=patches[int((a.u+1500)/600)];
+        Vec u=ground.vertices[ground.indices[i+1]].p-a.p;
+        Vec v=ground.vertices[ground.indices[i+2]].p-a.p;
+        double area=std::abs(u.cross(v).z)*.5;
+        int count=int(area/174.+rnd());
+        for(int k=0;k<count;++k){
+            double r=rnd(),t=rnd();
+            if(r+t>1){r=1-r;t=1-t;}
+            Vec root=a.p+u*r+v*t;
+            if(a.paint.glow-u.y*r-v.y*t<337 || root.y<345) continue;
+            double patch=FMath::PerlinNoise2D(FVector2D(root.x/86.,root.y/74.));
+            double h=4.+rnd()*7.;
+            Vec tip=root+Vec{rnd()*4-2,rnd()*2-1,h};
+            auto leafAt=[&](Vec end,Paint paint){
+                int n=m.vertex(root-right*.64-up*.6,front,paint);
+                m.vertex(root+right*.64-up*.6,front,paint);
+                m.vertex(end,front,paint);
+                m.tri(n,n+1,n+2);
+            };
+            leafAt(root+Vec{rnd()*10-5,1,h*.68},blade);
+            if(rnd()>.52+patch*.85) continue;
+            leafAt(tip+up,stem);
+            double pick=rnd(),size=1.1+rnd()*1.45;
+            Paint petal{pick<.39?0xfffdeaU:pick<.86?0xffc709U:pick<.94?0xff6319U:0xbc73ffU,.7,0,8192};
+            int center=m.vertex(tip+front*.54,front,{0xff8605,.7,0,8192});
+            double phase=rnd()*6.28;
+            for(int j=0;j<8;++j){
+                double angle=phase+j*.7853981634;
+                Vec edge=right*std::cos(angle)+up*(.83*std::sin(angle));
+                m.vertex(tip+edge*(size*(j%2?.61:1.)),front,petal);
+                m.tri(center,center+1+j,center+1+(j+1)%8);
+            }
+        }
+    }
+    for(auto& patch:patches) if(!patch.vertices.empty()) emit(patch);
+}
+}
+
 void AGaleMode::ConfigureWeather()
 {
     using namespace Gale::Art;
@@ -44,24 +168,35 @@ void AGaleMode::ConfigureWeather()
     Bolt=nullptr;
     MeadowSky=nullptr;
     MeadowBackdrop=nullptr;
+    MeadowLand=nullptr;
     if(Run.map.meadow()){
         if(auto* material=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/CoastArt/M_SpringMeadow.M_SpringMeadow"))){
             MeadowSky=UMaterialInstanceDynamic::Create(material,this);
             Mesh vista;
             vista.mapped=true;
-            vista.quad({-4000,0,-2000},{4000,0,-2000},{4000,0,2000},{-4000,0,2000},chalk);
+            vista.quad({-32000,0,-16000},{32000,0,-16000},{32000,0,16000},{-32000,0,16000},chalk);
             // The camera is pitched down eight degrees. Hold the horizon
             // slightly above center, independent of lane height and FOV.
             for(auto& vertex:vista.vertices){
-                vertex.u=vertex.p.x*.25;
-                vertex.v=vertex.p.z*.25+76;
+                vertex.u=vertex.p.x*(460./14000.);
+                vertex.v=vertex.p.z*(460./14000.)+76;
             }
             MeadowBackdrop=Model(vista,false,MeadowSky);
             MeadowBackdrop->SetCastShadow(false);
             MeadowBackdrop->SetVisibleInRayTracing(false);
             Mist->SetFogDensity(.008f);
             Mist->SetSecondFogDensity(0);
-            Mist->SetStartDistance(8000);
+            Mist->SetStartDistance(70000);
+            auto bay=BuildBay(Run.map.finish);
+            MeadowLand=Model(bay,false,MeadowSky);
+            PlantBay(bay,Run.map.finish,[&](const Mesh& patch){
+                auto* flowers=Model(patch,false,MeadowSky);
+                flowers->SetCastShadow(false);
+                flowers->SetVisibleInRayTracing(false);
+                flowers->AttachToComponent(MeadowLand,FAttachmentTransformRules::KeepRelativeTransform);
+            });
+            MeadowLand->SetCastShadow(false);
+            MeadowLand->SetVisibleInRayTracing(false);
             Sun->SetLightColor(FLinearColor(1,.955f,.84f));
             Fill->SetIntensity(1.16f);
         }
@@ -110,10 +245,11 @@ void AGaleMode::UpdateWeather(double Time,const FVector& View)
         if(Material) Material->SetScalarParameterValue(TEXT("Clock"),float(Time));
     if(Tide) Tide->SetScalarParameterValue(TEXT("Seconds"),float(Time)); // Legacy M_Tide
     if(MeadowSky && MeadowBackdrop){
-        MeadowBackdrop->SetRelativeLocation(View-FVector(0,7360,0));
+        MeadowBackdrop->SetRelativeLocation(View-FVector(0,56000,0));
         MeadowSky->SetScalarParameterValue(TEXT("Clock"),float(Time));
         MeadowSky->SetScalarParameterValue(TEXT("MoveX"),float(View.X/4.));
-        MeadowSky->SetScalarParameterValue(TEXT("MoveZ"),float(View.Z/4.-76.));
+        double rise=std::clamp((View.Z/4.-76.)*.15,-32.,42.);
+        MeadowLand->SetRelativeLocation(FVector(0,0,View.Z-4*rise));
     }
     if(Run.map.forest())
     {

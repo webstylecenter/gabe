@@ -1,4 +1,7 @@
 #include "GaleMode.h"
+#include "RenderingThread.h"
+#include "SceneView.h"
+#include "SceneViewExtension.h"
 #include "Hill.h"
 #include "Atelier.h"
 #include "Components/AudioComponent.h"
@@ -12,6 +15,8 @@
 #include "Components/ExponentialHeightFogComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Engine/Canvas.h"
+#include "CanvasItem.h"
+#include "Engine/Font.h"
 #include "UnrealClient.h"
 #include "Engine/Engine.h"
 #include "Engine/StaticMesh.h"
@@ -20,6 +25,7 @@
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
 #include "Misc/FileHelper.h"
+#include "Misc/Crc.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 #include "Misc/Paths.h"
@@ -29,6 +35,21 @@
 #include "ProceduralMeshComponent.h"
 
 IMPLEMENT_PRIMARY_GAME_MODULE(FDefaultGameModuleImpl, Gale, "Gale");
+
+// The meadow scrolls several layers inside one camera-relative material.
+// Its mesh velocity cannot reproject those layers. Let UE fall back to FXAA
+// for this world's gameplay views without changing editor or project settings.
+class FMeadowViewExtension final : public FWorldSceneViewExtension
+{
+public:
+    FMeadowViewExtension(const FAutoRegister& Register,UWorld* World)
+        : FWorldSceneViewExtension(Register,World) {}
+
+    void SetupViewFamily(FSceneViewFamily& Family) override
+    {
+        if(Family.EngineShowFlags.Game) Family.EngineShowFlags.SetTemporalAA(false);
+    }
+};
 
 namespace
 {
@@ -200,12 +221,13 @@ void AGaleMode::BeginPlay()
         PC->SetViewTarget(Camera);
         PC->SetInputMode(FInputModeGameOnly());
     }
-    int32 StartSlot=5;
+    int32 StartSlot=ReadSeries()?7:5;
 #if WITH_EDITOR
     FParse::Value(FCommandLine::Get(),TEXT("GaleLevel="),StartSlot);
 #endif
     Flashes=!FParse::Param(FCommandLine::Get(),TEXT("NoLightning"));
-    LoadTrack(StartSlot==6 ? 6 : StartSlot==5 ? 5 : FMath::Clamp(StartSlot,1,4)-1);
+    if(StartSlot==7) LoadTrack(6,Series.next(false,0));
+    else LoadTrack(StartSlot==6 ? 6 : StartSlot==5 ? 5 : FMath::Clamp(StartSlot,1,4)-1);
     if(!Surface || !Tide) Notice(TEXT("Missing materials. Check Output Log > LogPython."));
 }
 
@@ -215,13 +237,27 @@ void AGaleMode::Notice(const FString& Text)
     MessageUntil=GetWorld()->GetTimeSeconds()+4;
 }
 
-void AGaleMode::LoadTrack(int32 Slot)
+bool AGaleMode::ReadSeries()
+{
+    FString data;
+    return FFileHelper::LoadFileToString(data,*(FPaths::ProjectSavedDir()/TEXT("Courses/Series.txt"))) &&
+        Series.read(TCHAR_TO_UTF8(*data));
+}
+
+void AGaleMode::LoadTrack(int32 Slot,int32 Level)
 {
     Gale::Course Course;
+    FString ResultsPath;
+    FString TrackChoice;
     if(Slot==6)
     {
         FString Layout;
         auto Path=FPaths::ProjectSavedDir()/TEXT("Courses/Atelier.track");
+        if(Level<0 && ReadSeries())Level=Series.index(Series.selected);
+        if(Level>=0 && Level<int32(Series.levels.size())){
+            const auto& file=Series.levels[Level].file;
+            Path=FPaths::ProjectSavedDir()/TEXT("Courses/Levels")/(FString(UTF8_TO_TCHAR(file.c_str()))+TEXT(".track"));
+        }
 #if WITH_EDITOR
         if(FParse::Param(FCommandLine::Get(),TEXT("GaleStudioPreview")))
             Path=FPaths::ProjectIntermediateDir()/TEXT("Checks/Layers.track");
@@ -232,6 +268,12 @@ void AGaleMode::LoadTrack(int32 Slot)
             Notice(TEXT("Studio: publish a valid layout first"));
             return;
         }
+        int32 Marker=Layout.Find(TEXT("\nmusic "));
+        if(Marker>=0){
+            TrackChoice=Layout.Mid(Marker+7).TrimEnd();
+            Layout.LeftInline(Marker+1);
+        }
+        ResultsPath=FPaths::ProjectSavedDir()/FString::Printf(TEXT("CourseBest-%08X.txt"),FCrc::StrCrc32(*Layout));
     }
     else if(Slot==1) Course=Gale::jungleCourse();
     else if(Slot==5)
@@ -257,9 +299,20 @@ void AGaleMode::LoadTrack(int32 Slot)
         return;
     }
     }
+    Series.current=Level>=0 && Level<int32(Series.levels.size())?Series.levels[Level].id:std::string();
+    if(Level>=0)UE_LOG(LogTemp,Display,TEXT("Studio level %d: %s"),Level+1,UTF8_TO_TCHAR(Series.current.c_str()));
+    MusicChoice=TrackChoice;
     Active=Slot;
     Climate=Course.jungle || Slot>=4 ? 0 : Slot;
-    if(Stage) Stage->Destroy();
+    if(Stage){
+        // Finish queued mesh updates before retiring the previous scene proxies.
+        FlushRenderingCommands();
+        Stage->Destroy();
+        FlushRenderingCommands();
+        FinishBoard=nullptr;
+        FinishSmile=nullptr;
+        StudioPole=nullptr;
+    }
     Stage=GetWorld()->SpawnActor<AActor>();
     auto* Root=NewObject<USceneComponent>(Stage.Get());
     Stage->SetRootComponent(Root);
@@ -270,11 +323,21 @@ void AGaleMode::LoadTrack(int32 Slot)
     Reeds.Reset();
     RingPool.Reset();
     Particles.Reset();
+    if(Course.goalMode>=2 && !BoardFont)
+        BoardFont=LoadObject<UFont>(nullptr,TEXT("/Engine/EngineFonts/Roboto.Roboto"));
+    RecordPath=ResultsPath;
     Run.start(std::move(Course));
+    MeadowView.Reset();
+    bool UseSpatialAA=Run.map.meadow();
+#if WITH_EDITOR
+    if(FParse::Param(FCommandLine::Get(),TEXT("GaleCapture")) &&
+       FParse::Param(FCommandLine::Get(),TEXT("GaleTemporalTest"))) UseSpatialAA=false;
+#endif
+    if(UseSpatialAA) MeadowView=FSceneViewExtensions::NewExtension<FMeadowViewExtension>(GetWorld());
 #if WITH_EDITOR
     // Reproducible camera checks in UnrealEditor -game, in course units.
     int32 ReviewX=0;
-    if(FParse::Value(FCommandLine::Get(),TEXT("GaleView="),ReviewX))
+    if(!Ready && FParse::Value(FCommandLine::Get(),TEXT("GaleView="),ReviewX))
     {
         Run.x=std::clamp(double(ReviewX),0.,double(Run.map.finish));
         Run.z=Run.map.ground(Run.x);
@@ -357,12 +420,25 @@ void AGaleMode::LoadTrack(int32 Slot)
 
 void AGaleMode::ResetView()
 {
+    FinishSpeed=0;FinishDir=1;PreviousBest=0;
+    RankedFinish=!RecordPath.IsEmpty() && !Run.map.testStart;
+#if WITH_EDITOR
+    RankedFinish=RankedFinish && !FParse::Param(FCommandLine::Get(),TEXT("GaleCapture")) &&
+        !FString(FCommandLine::Get()).Contains(TEXT("GaleView="));
+    // Keep end-to-end record tests completely separate from personal bests.
+    if(!GIsEditor && FParse::Param(FCommandLine::Get(),TEXT("GaleCapture")) &&
+       FParse::Param(FCommandLine::Get(),TEXT("GaleRecordTest"))){
+        RecordPath=FPaths::ProjectIntermediateDir()/TEXT("Checks/FinishTest.txt");
+        RankedFinish=true;
+    }
+#endif
     Frozen=Pending=false;
     Debt=PreviousAngle=PreviousSpin=AfterGoal=0;
     Previous=At(Run.x,Run.z,Run.treeDepth());
     Motes.Reset();
     Dice.Reset();
     Present(0);
+    StartMusic();
 #if WITH_EDITOR
     if(Run.chuteIndex>=0 || FParse::Param(FCommandLine::Get(),TEXT("GaleStill"))) Frozen=true;
 #endif
@@ -649,9 +725,10 @@ void AGaleMode::BuildCoast()
         }
         DressCoast(Vista);
     }
-    if(!MeadowBackdrop){
+    if(!MeadowBackdrop || !Course.falls.empty()){
         Art::Garden Sea(606);
-        Sea.water(Course);
+        if(MeadowBackdrop) Sea.waterfalls(Course);
+        else Sea.water(Course);
         auto* WaterMesh=Model(Sea.m,true);
         WaterMesh->SetCastShadow(false);
         WaterMesh->SetBoundsScale(1.15f);
@@ -983,6 +1060,10 @@ void AGaleMode::Tick(float Seconds)
     if(!PC || !Camera) return;
     auto Held=[PC](FKey Key){return PC->IsInputKeyDown(Key);};
     auto Tap=[PC](FKey Key){return PC->WasInputKeyJustPressed(Key);};
+    if(Tap(EKeys::Seven) && ReadSeries()){
+        Series.current.clear();Series.completed.clear();
+        LoadTrack(6,Series.next(false,0));return;
+    }
     if(Tap(EKeys::Six)) {LoadTrack(6);return;}
     if(Tap(EKeys::Five)) {LoadTrack(5);return;}
     if(Tap(EKeys::One)) {LoadTrack(0);return;}
@@ -1010,20 +1091,63 @@ void AGaleMode::Tick(float Seconds)
     {
         Balanced=!Balanced;
         PC->ConsoleCommand(Balanced ? TEXT("r.ScreenPercentage 75") : TEXT("r.ScreenPercentage 100"),false);
-        Notice(Balanced ? TEXT("TSR   /   75%") : TEXT("TSR   /   100%"));
+        Notice(Balanced ? TEXT("RESOLUTION   /   75%") : TEXT("RESOLUTION   /   100%"));
     }
 #if WITH_EDITOR
     if(!GIsEditor && FParse::Param(FCommandLine::Get(),TEXT("GaleCapture")))
     {
         static int frames=0;
+        // Compare a scrolling capture to a still at exactly the same world X.
+        double ScrollStep=0;
+        if(Frozen && FParse::Value(FCommandLine::Get(),TEXT("GaleScrollStep="),ScrollStep))
+        {
+            Run.x+=ScrollStep;
+            Present(0);
+        }
+        if(FParse::Param(FCommandLine::Get(),TEXT("GaleMusicTest"))){
+            if(frames==4)Run.invincible=600;
+            if(frames==8)Run.rings=100;
+            if(frames==61)Run.invincible=0;
+            if(frames==66)Run.arenaTime=1;
+            if(frames==73)Run.arenaTime=0;
+        }
         if(frames==30 && FParse::Param(FCommandLine::Get(),TEXT("GaleJump"))) Pending=true;
         if(++frames==80 || frames==114) FScreenshotRequest::RequestScreenshot(false);
         if(frames==140) FPlatformMisc::RequestExit(false);
     }
 #endif
+    if(Frozen || Run.won)UpdateMusic(Seconds);
     if(Frozen) return;
     if(Run.won)
     {
+        if(AfterGoal>=(FinishBoard?4.9:.6)){
+            bool random=Tap(EKeys::Gamepad_FaceButton_Left)||Tap(EKeys::X);
+            bool advance=Tap(EKeys::Gamepad_FaceButton_Bottom)||Tap(EKeys::Enter);
+#if WITH_EDITOR
+            if(!GIsEditor && FParse::Param(FCommandLine::Get(),TEXT("GaleCapture"))){
+                advance|=FParse::Param(FCommandLine::Get(),TEXT("GaleNextTest"));
+                random|=FParse::Param(FCommandLine::Get(),TEXT("GaleShuffleTest"));
+            }
+#endif
+            if(random || advance){
+                ReadSeries();
+                int next=Series.next(random,FMath::Rand());
+                if(next>=0)LoadTrack(6,next);
+                else Notice(TEXT("No other playable level. Publish a finish pole or boss."));
+                return;
+            }
+        }
+        if(FinishBoard){
+            AfterGoal+=Seconds;
+            double t=std::min(1.,AfterGoal/.72);
+            double brake=1.-std::pow(1.-t,2.+std::min(2.,std::abs(FinishSpeed)/6.));
+            Run.x=FMath::Lerp(FinishX,Run.map.goal.x+FinishDir*64.,brake);
+            Run.z=FMath::Lerp(FinishZ,Run.map.goal.z,FMath::SmoothStep(0.,1.,t));
+            Run.vx=FinishSpeed*(1.-t)*(1.-t);
+            Run.skid=t<1.;
+            Present(Seconds);
+            return;
+        }
         if(AfterGoal<.6)
         {
             AfterGoal+=Seconds;
@@ -1049,13 +1173,32 @@ void AGaleMode::Tick(float Seconds)
         Previous=At(Run.x,Run.z,Run.treeDepth());
         PreviousAngle=Run.tilt;
         PreviousSpin=Run.rotation;
+        const int PriorLives=Run.lives;
         Run.step({int(Right)-int(Left),Down,Jump,Pending});
+        if(!Run.ticks)StartMusic();
+        else for(int i=PriorLives;i<Run.lives;++i)MusicLife();
+        if(Run.won)Series.finish();
+        if(Run.won && FinishBoard){
+            FinishX=Run.x;FinishZ=Run.z;FinishSpeed=Run.vx;
+            FinishDir=Run.vx==0?Run.facing:Run.vx>0?1:-1;
+            Run.facing=FinishDir;Run.grounded=true;
+            Run.shield=0;Run.rolling=Run.attack=false;Run.charge=Run.tilt=Run.vz=0;
+            if(RankedFinish){
+                FString prior;
+                if(FFileHelper::LoadFileToString(prior,*RecordPath))
+                    PreviousBest=FMath::Max(0,FCString::Atoi(*prior));
+                if(!PreviousBest || Run.ticks<PreviousBest)
+                    if(!FFileHelper::SaveStringToFile(FString::FromInt(Run.ticks),*RecordPath))
+                        RankedFinish=false;
+            }
+        }
         if(!Run.ticks) Motes.Reset();
         Emit();
         Pending=false;
         --Debt;
     }
     Present(Seconds);
+    UpdateMusic(Seconds);
 }
 
 void AGaleMode::Present(float Seconds)
@@ -1066,7 +1209,7 @@ void AGaleMode::Present(float Seconds)
 
     V Position=At(Run.x,Run.z,Run.treeDepth());
     double Tilt=Run.tilt,Spin=Run.rotation;
-    if(Seconds && V::Dist(Position,Previous)<32*Unit)
+    if(Seconds && !Run.won && V::Dist(Position,Previous)<32*Unit)
     {
         Position=FMath::Lerp(Previous,Position,Lerp);
         Tilt=PreviousAngle+std::remainder(Tilt-PreviousAngle,Gale::tau)*Lerp;
@@ -1161,7 +1304,7 @@ void AGaleMode::Present(float Seconds)
         }
         Guards[I]->SetRelativeLocationAndRotation(At(G.x,G.z),R(nod,0,0));
     }
-    ShowMotes(T);
+    ShowMotes(T+AfterGoal);
     // Follow the player through the arc without locking onto its centre.
     V Target=Position+At(Run.loop>=0 ? 0 : Run.vx*10,123,460+std::abs(Run.vx)*6);
     float Lens=67;
@@ -1202,7 +1345,19 @@ void AGaleMode::Present(float Seconds)
     V Pos=Camera->GetActorLocation();
     if(!Seconds || V::Dist(Pos,Target)>Unit*800) Pos=Target;
     else Pos=FMath::VInterpTo(Pos,Target,Seconds,9.f);
-    Camera->SetActorLocationAndRotation(Pos,R(-8,-90,0));
+    double zoom=0;
+    if(FinishBoard && Run.won){
+        zoom=FMath::SmoothStep(.3,2.7,AfterGoal);
+        int32 w=0,h=0;
+        if(auto* pc=GetWorld()->GetFirstPlayerController())pc->GetViewportSize(w,h);
+        double aspect=w>0 && h>0?double(w)/h:16./9;
+        double span=std::max(132.,156./aspect);
+        double finalLens=FMath::RadiansToDegrees(2.*std::atan(span*aspect/920.));
+        lensCamera->SetFieldOfView(float(FMath::Lerp(double(Lens),finalLens,zoom)));
+        V focus=At(Course.goal.x+FinishDir*14.,Course.goal.z+46.,460.);
+        Pos=FMath::Lerp(Target,focus,zoom);
+    }
+    Camera->SetActorLocationAndRotation(Pos,R(-8*(1.-zoom),-90,0));
     UpdateWeather(T,Pos);
 }
 
@@ -1223,6 +1378,72 @@ void AGaleHUD::DrawHUD()
         DrawText(Text,Color,X*S-(Center ? TextWidth*.5f : 0),Y*S,Font,Scale*S);
     };
     float Mid=W/(2*S);
+    if(Race.won && Race.map.goalMode>=2){
+        double seconds=Mode->FinishSeconds();
+        if(seconds<2.1)return;
+        // Project the inset onto the stopped board so it tracks the last
+        // part of the zoom, including on ultrawide and narrow viewports.
+        auto goal=Race.map.goal;
+        FVector a=Project(At(goal.x-42,goal.z+84,-4));
+        FVector b=Project(At(goal.x+42,goal.z+24,-4));
+        float left=a.X,top=a.Y,width=b.X-a.X,height=b.Y-a.Y;
+        if(width<=0 || height<=0)return;
+        auto rect=[&](FLinearColor color,float y,float h){
+            DrawRect(color,left,top+y*height,width,h*height);
+        };
+        auto text=[&](FString value,float u,float v,float size,FLinearColor color,float anchor=0.f){
+            struct FBoardText : FCanvasTextItem {
+                using FCanvasTextItem::FCanvasTextItem;
+                using FCanvasTextItem::GetTextSize;
+            };
+            // Canvas needs a UFont-backed Slate font for cache selection.
+            auto* face=Mode->BoardFont.Get();
+            if(!face || face->FontCacheType!=EFontCacheType::Runtime){
+                float tw=0,th=0;
+                GetTextSize(value,tw,th,GEngine->GetLargeFont(),1.f);
+                float scale=height*size/FMath::Max(1.f,th);
+                DrawText(value,color,left+width*u-anchor*tw*scale,top+height*v,GEngine->GetLargeFont(),scale);
+                return;
+            }
+            FSlateFontInfo font(face,FMath::Max(6,FMath::RoundToInt(height*size*.55f)),TEXT("Bold"));
+            FBoardText item(FVector2D(left+width*u,top+height*v),FText::FromString(value),font,color);
+            auto extent=item.GetTextSize(1.f);
+            item.Position.X-=extent.X*anchor;
+            item.Position.Y+=(size*height-extent.Y)*.5;
+            Canvas->DrawItem(item);
+        };
+        auto clock=[](int frames){
+            int cs=FMath::RoundToInt(frames*100./60.);
+            return FString::Printf(TEXT("%02d:%02d.%02d"),cs/6000,cs/100%60,cs%100);
+        };
+        FLinearColor ink(.004,.012,.038),white(.96,.98,1);
+        rect(ink,0,1);rect(FLinearColor(.01,.08,.19),0,.19);rect(Cyan,.186,.008);
+        text(TEXT("STAGE CLEAR"),.5,.018,.14,Amber,.5);
+        int timePoints=Gale::Run::timeBonus(Race.ticks);
+        int base=Race.score-100*Race.rings-timePoints;
+        int count=FMath::RoundToInt(Race.rings*FMath::SmoothStep(2.42,3.8,seconds));
+        int bonus=FMath::RoundToInt(timePoints*FMath::SmoothStep(3.8,4.9,seconds));
+        auto row=[&](FString title,FString value,float v){
+            text(title,.055,v,.104,Cyan);
+            text(value,.945,v,.104,white,1);
+        };
+        row(TEXT("TIME"),clock(Race.ticks),.221);
+        row(TEXT("RINGS"),FString::Printf(TEXT("%d   +%d"),count,count*100),.353);
+        row(TEXT("TIME BONUS"),FString::Printf(TEXT("+%d"),bonus),.485);
+        rect(FLinearColor(.025,.107,.24),.631,.19);
+        text(TEXT("SCORE"),.055,.648,.147,Amber);
+        text(FString::Printf(TEXT("%06d"),base+count*100+bonus),.945,.648,.147,Amber,1);
+        int delta=Race.ticks-Mode->PreviousBest;
+        FString status=!Mode->RankedFinish?TEXT("UNRANKED RUN"):!Mode->PreviousBest?TEXT("FIRST FINISH"):
+            !delta?TEXT("PERSONAL BEST MATCHED"):clock(FMath::Abs(delta))+
+            (delta<0?TEXT(" FASTER  /  NEW BEST"):TEXT(" SLOWER THAN BEST"));
+        text(status,.5,.862,.085,delta>0 && Mode->PreviousBest?Amber:Cyan,.5);
+        if(seconds>=4.9){
+            DrawRect(ink,W*.5f-229*S,H-48*S,458*S,34*S);
+            text(TEXT("A   NEXT LEVEL      /      X   RANDOM      /      R   RETRY"),(W*.5f-left)/width,(H-43*S-top)/height,.068,white,.5);
+        }
+        return;
+    }
     if(Race.map.profile.empty() || GetWorld()->GetTimeSeconds()<Mode->MessageUntil)
     {
         DrawRect(Panel,W*.5f-350*S,H-99*S,700*S,46*S);
@@ -1278,7 +1499,7 @@ void AGaleHUD::DrawHUD()
             DrawRect(Amber,W*(.15f+.7f*float(seam/Race.map.finish))-2*S,H-34*S,4*S,17*S);
         if(Race.map.workshop){
             rect(Mid-72,22,144,30,Panel);
-            Label(TEXT("STUDIO   /   6 RELOAD"),Mid,28,.94f,Amber,true);
+            Label(FString::Printf(TEXT("LEVEL %d   /   6 RELOAD"),FMath::Max(1,Mode->LevelNumber())),Mid,28,.94f,Amber,true);
         }
         else if(Race.map.jungle) Label(Race.x>=Race.map.second ? TEXT("ACT 2 / 2") : TEXT("ACT 1 / 2"),Mid,36,.94f,Amber,true);
         else Label(FString::Printf(TEXT("ACT %d / 3"),Race.x>=Race.map.second?3:Race.x>=Race.map.beacon?2:1),Mid,36,.94f,Amber,true);
@@ -1290,6 +1511,6 @@ void AGaleHUD::DrawHUD()
         DrawRect(Panel,W*.5f-240*S,H*.5f-83*S,480*S,166*S);
         Label(TEXT("COAST CLEAR"),Mid,H/(2*S)-67,1.52f,Cyan,true);
         Label(FString::Printf(TEXT("%06d    /    %03d RINGS"),Race.score,Race.rings),Mid,H/(2*S)-8,.91f,Amber,true);
-        Label(TEXT("MENU / R   RETRY          RB   CHANGE COURSE"),Mid,H/(2*S)+36,.69f,FLinearColor::White,true);
+        Label(TEXT("A   NEXT LEVEL      X   RANDOM      R   RETRY"),Mid,H/(2*S)+36,.69f,FLinearColor::White,true);
     }
 }

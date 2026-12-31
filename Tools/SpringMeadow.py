@@ -14,16 +14,25 @@ mat.set_editor_property('two_sided',True)
 mat.set_editor_property('shading_model',u.MaterialShadingModel.MSM_UNLIT)
 node = ed.create_material_expression(mat,u.MaterialExpressionCustom,-600,0)
 pins = []
-for key in ('Coords','MoveX','MoveZ','Clock'):
+channels = {'Coords':0, 'Band':1, 'Altitude':3}
+inputs = (*channels, 'MoveX', 'Clock', 'Slope')
+for key in inputs:
     pin = u.CustomInput()
     pin.set_editor_property('input_name',key)
     pins.append(pin)
 node.set_editor_property('inputs',pins)
 node.set_editor_property('code',Path(__file__).with_suffix('.ush').read_text('utf-8-sig'))
 node.set_editor_property('output_type',u.CustomMaterialOutputType.CMOT_FLOAT3)
-for i,key in enumerate(('Coords','MoveX','MoveZ','Clock')):
-    source = ed.create_material_expression(mat,u.MaterialExpressionScalarParameter if i else u.MaterialExpressionTextureCoordinate,-1000,200*i)
-    if i:
+for i,key in enumerate(inputs):
+    kind = u.MaterialExpressionScalarParameter
+    if key in channels:
+        kind = u.MaterialExpressionTextureCoordinate
+    elif key == 'Slope':
+        kind = u.MaterialExpressionVertexColor
+    source = ed.create_material_expression(mat,kind,-1000,200*i)
+    if key in channels:
+        source.set_editor_property('coordinate_index',channels[key])
+    elif key != 'Slope':
         source.set_editor_property('parameter_name',key)
     if not ed.connect_material_expressions(source,'',node,key):
         raise RuntimeError(key)

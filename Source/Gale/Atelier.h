@@ -194,6 +194,28 @@ inline bool atelier(const std::string& data,Course& result)
     std::stable_sort(m.profile.begin(),m.profile.end(),order);
     if(m.profile.front().x==m.profile.back().x)return false;
     std::sort(m.trail.begin(),m.trail.end(),order);
+    // Older exports omit the launch angle if the continuation is almost
+    // vertical instead of exactly vertical. Recover it from both tangents.
+    for(auto& f:m.fillets){
+        for(int dir:{-1,1}){
+            double end=dir>0?f.right:f.left;
+            auto it=std::lower_bound(m.profile.begin(),m.profile.end(),end-.00001,
+                [](Point p,double at){return p.x<at;});
+            if(it==m.profile.begin() || it==m.profile.end() || it+1==m.profile.end() ||
+               std::abs(it->x-end)>.00001)continue;
+            auto slope=[&](int side){
+                auto p=*(it+side);
+                return std::atan2(dir*side*(p.z-it->z),std::abs(p.x-it->x));
+            };
+            if(slope(-dir)>1.32 && slope(dir)>1.32){
+                // Include a sloping riser in the arc. A vertical wall is
+                // a launch boundary and must remain solid above the lip.
+                if(slope(dir)<1.55)
+                    (dir>0?f.right:f.left)=(it+dir)->x;
+                (dir>0?f.exitRight:f.exitLeft)=tau*.25;
+            }
+        }
+    }
     result=std::move(m);
     return true;
 }

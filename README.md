@@ -12,11 +12,32 @@ Run [Start-Gale-Studio.bat](Start-Gale-Studio.bat). It starts a local Node.js se
 
 ### Build and test a route
 
-1. **New** creates a single start block surrounded by open space. **Level 2** loads an editable copy of Angel Island. **Open playground** provides a short example. Export a copy before switching projects.
+1. **New** creates a single start block surrounded by open space. **Angel Island** opens an editable copy in a new tab. **Open playground** provides a short example. Drag tabs or use Alt+Left/Right to reorder levels. Open imports a file into a new tab.
 2. Choose a tool and click or drag on the map. One unit is 4 cm. X increases to the right and Y increases upward. Drag the overview to navigate. Scroll to zoom, or hold Space and drag to pan.
 3. Press **V** or right-click for Select. Drag an object to move it. Yellow handles modify shape or travel. Arrow keys move the selected node or object by one unit. Alt+click through an AI note to select the object underneath. Dragging also defaults to one unit. Choose a larger Grid value for coarser moves. Shift+Arrow uses at least eight units. Ctrl+D duplicates, Delete removes, Ctrl+Z undoes and Ctrl+Y redoes.
-4. Place a **Test spawn** to try a specific section. Remove it to start at the beginning. New courses grow with your layout. They have no automatic finish. Level 2 keeps its original event positions, water zones, hollow tree and special puzzle logic.
-5. Choose **Publish to Unreal** or press **Ctrl+S**. Click the running Play viewport and press **6** to restart with the latest published layout. Press **2** to load the original Angel Island. A layout change does not require a C++ build.
+4. Place a **Test spawn** to try a specific section. Remove it to start at the beginning. New courses grow with your layout. They have no automatic finish. Angel Island keeps its original event positions, water zones, hollow tree and special puzzle logic.
+5. Choose **Publish all** or press **Ctrl+S**. Click the running Play viewport and press **6** to restart with the latest published layout. Press **2** to load the original Angel Island. A layout change does not require a C++ build.
+
+### Level music
+
+Put MP3 files directly in `Content/Music`. Use **Refresh music** in the Course settings, choose **Level music** in each tab and click **Publish all**. Press **6** during Play to reload the selected level. The project stores the filename, so select it again after renaming a file. New songs do not need a number. The default is 04 for S2E1 and new levels, 05 for Peter Island and 08 for Angel Island. **No level music** leaves event music enabled.
+
+Reserve one MP3 for each event prefix, for example `13. Boss Theme.mp3`.
+
+| Prefix | Playback |
+| --- | --- |
+| 13 | Boss encounter, looping until defeat |
+| 15 | Invincibility, looping while active |
+| 16 | Act clear, once, then silence |
+| 17 | Extra life, once per award from rings or a monitor |
+
+Act clear ends other playback. Extra life interrupts invincibility, which takes precedence over the boss theme. Suspended music resumes where it paused if still applicable. Restarting or switching levels clears the queue. MP3s are staged as loose files for packaged builds.
+
+### Playing a series
+
+Publish all writes the tab order to Saved/Courses/Series.txt and stores editable levels in Series.json. Play starts with the first playable tab. Press **6** to preview the tab selected at publication or **7** to restart the series. A free-ended draft without a pole or boss can be previewed and is skipped during progression.
+
+Once the score finishes counting, press **A** on the controller or **Enter** for the next playable tab, wrapping at the end. **X** selects another level at random. Completed tabs are excluded until every playable level has been completed. This history lasts for the current Play session. Press **7** to clear it.
 
 ### Building with blocks
 
@@ -49,7 +70,7 @@ The ring panel pulses red when empty. The clock counts gameplay time in minutes 
 
 Choose **Build → Corkscrew**. Drag right to set the width and up to set the height. Both ends are level. Connect them to a floor or platform and leave room for a run-up. Enter either end at three or more units per tick to roll through the full twist automatically. Slower approaches drop through the gap. The mint and gold line shows the side view of the 3D track.
 
-On steep legacy ground, scrolling beyond the circular tangent tightens the bend into a quarter pipe. Approach at speed with a spring or spin dash. A slow runner slides back. A vertical lip launches straight up. Steer in the air or release the controls to fall back. Use a separate ground node for intentional dips.
+On steep legacy ground, scrolling beyond the circular tangent tightens the bend into a quarter pipe. Entry speed and elevation determine how high you climb. Running and rolling at the same speed give the same climb. If you run out of momentum, you slide back. A vertical lip launches straight up. Steer in the air or release the controls to fall back. Use a separate ground node for intentional dips.
 
 At a sharp drop on a shaped block, the runner leaves the edge with the incoming velocity. Roll into a steep bank at speed to launch diagonally where it meets a flat crest.
 
@@ -77,7 +98,9 @@ Water zones include a curved far shore, a rippling surface, shoreline plants and
 
 - Use **Side spring** or **Diagonal** and choose left or right under **Direction**. All springs share the same direction and impulse settings. Horizontal springs support the runner on top. Approach the colored face to trigger a launch.
 - Drag a **Lift** to set travel. Drag its right edge or set **Width**. The other handle controls its destination.
-- Place one **Finish pole** or **Boss**. Each replaces the previous goal. Set **Hits to defeat** and place the boss at the intended pole base. It flies above that point. After defeating it, touch the new pole to finish. Older courses retain their finish until replaced or removed.
+- Place one **Finish pole** or **Boss**. Each replaces the previous goal. Set **Hits to defeat** and place the boss at the intended pole base. It flies above that point. After defeating it, touch the new pole to finish.
+- Leave room for the finish pose on both sides of the pole. The runner stops 64 units past the sign. The board spins, then counts 100 points per ring and adds the time bonus to your score.
+- Gale stores the fastest completed time for each compiled Studio layout in `Saved/CourseBest-*.txt`. The time comparison uses the previous personal best. A test spawn makes a run unranked. Changing the compiled layout starts a separate record. Older courses retain their finish until replaced or removed.
 - Select **Boulder** and change **Rock height** or drag the upper handle to resize it from its base. The lower handle moves only the base. **Extend to floor** keeps the top in place and fits the base to the nearest surface below the center. **Rest on floor** preserves the height.
 - **Crumble** automatically places the thick end against the closest supporting edge. Choose **Wall side** to override it when both ends touch a floor. The tip falls first.
 - Place or drag a tree near the desired ground, floor or platform. **Support** lists surfaces at that X by height. Choose **Manual** to unlock the height. A supported tree moves with its floor when you edit the layout. Select a tree and click **Attach monkey**. The branch and monkey follow the tree. Select a loose monkey and choose **Add tree under monkey** to fit a new background tree between its tail and the floor below. You can also attach it to the nearest tree. Drag the enemy away to detach it.
@@ -137,6 +160,7 @@ For a Visual Studio build, right-click Gale.uproject, generate Visual Studio pro
 | Jump attack, hold for height | Space | A |
 | Roll or skip a spring on classic tracks | S or Down | B or Down |
 | Charge a spin dash at rest | Hold S, tap Space, release S | Hold B, tap A, release B |
+| Next / random after scoring | Enter / X | A / X |
 | Restart | R | Menu |
 | Pause and hide HUD | P | View |
 | Select course | 1–5 | RB cycles |

@@ -857,11 +857,16 @@ struct Garden
                     m.tri(k-cols-1,k,k-cols);
                 }
             }
+        waterfalls(map);
+    }
+    void waterfalls(const Course& map)
+    {
         for(auto f:map.falls)
         {
             // The lip rolls over the rock, then height follows free-fall time squared.
             // Each column shares vertices with its neighbours, avoiding overlapping strips.
             double base=map.hill()?-590.:-474.;
+            if(map.workshop) base=std::min(base,f.top-264.);
             for(auto zone:map.pools)
                 if(f.x>=zone.left && f.x<=zone.right && f.top>=zone.surface)
                     base=std::max(base,zone.surface-6);

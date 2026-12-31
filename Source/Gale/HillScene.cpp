@@ -76,7 +76,7 @@ void Lagoon(Gale::Art::Mesh& m,double x,double y,int index)
 void AGaleMode::BuildHill()
 {
     using namespace Gale::Art;
-    RunnerParts.Reset(); Planks.Reset(); Features.Reset(); Pool=nullptr; SpringHeads.Reset(); StudioPole=nullptr; StudioBoss=nullptr; Props.Reset(); Bullets.Reset(); Nuts.Reset(); Boss.Reset();
+    RunnerParts.Reset(); Planks.Reset(); Features.Reset(); Pool=nullptr; SpringHeads.Reset(); StudioPole=nullptr; FinishBoard=nullptr; FinishSmile=nullptr; CheckLights.Reset(); StudioBoss=nullptr; Props.Reset(); Bullets.Reset(); Nuts.Reset(); Boss.Reset();
     Lantern=nullptr; LampCore=nullptr;
     TArray<uint8> Bytes;
     if(FFileHelper::LoadFileToArray(Bytes,*(FPaths::ProjectContentDir()/TEXT("Courses/Runner.bin"))))
@@ -479,11 +479,22 @@ void AGaleMode::BuildHill()
     }
     for(auto post:c.posts)
     {
-        Vec p{post.x,16,post.z};
-        Static.tube(p,p+up*47,4,3,ivory);
-        Static.tube(p,p+up*12,8,6,gold);
-        Static.rim(p+up*46,10,2,gold);
-        Static.oval(p+up*46,{8,8,8},skyBlue);
+        // The one-way platform facade starts at depth four.
+        Vec p{post.x,1,post.z};
+        Static.tube(p,p+up*5,10,8,carbon,20);
+        Static.tube(p+up*5,p+up*8,8,6,gold,20);
+        Static.tube(p+up*8,p+up*43,3.3,2.7,alloy,18);
+        for(double h:{10.,19.,28.,36.})
+            Static.tube(p+up*h,p+up*(h+4),3.7,3.6,ruby,18);
+        Vec hub=p+up*46;
+        Static.tube(hub-front*3,hub+front*3,12,12,carbon,32);
+        Static.rim(hub+front*3,11,1.8,gold);
+        Static.oval(hub+front*3,{9,3,9},ruby);
+        Mesh saved;
+        saved.oval(hub+front*4,{9.3,3.6,9.3},mint);
+        saved.beam(hub+Vec{-5,-8,0},hub+Vec{-1,-8,-4},1,1,carbon);
+        saved.beam(hub+Vec{-1,-8,-4},hub+Vec{5,-8,4},1,1,carbon);
+        CheckLights.Add(Model(saved));
     }
     for(auto s:c.teeth)
     {
@@ -502,13 +513,35 @@ void AGaleMode::BuildHill()
     if(c.goalMode>=2)
     {
         Mesh pole;
-        pole.tube({},{0,0,104},3.6,2.4,ivory);
-        pole.tube({},{0,0,9},12,8,gold);
-        pole.oval({0,0,106},{5,5,5},mint);
-        for(int i=0;i<6;++i)for(int j=0;j<4;++j)
-            pole.box({5.+8*i,0,72.+j*8},{8,4,8},(i+j)%2?ivory:carbon);
+        pole.tube({},{0,0,6},13,10,carbon,28);
+        pole.tube(up*6,up*9,10,7,gold,28);
+        pole.tube(up*9,up*91,3,3,alloy,24);
+        pole.tube(up*14,up*19,5,5,gold,24);
+        pole.oval(up*92,{4,4,4},gold);
         StudioPole=Model(pole);
-        StudioPole->SetRelativeLocation(HillPos(c.goal.x,c.goal.z));
+        StudioPole->SetRelativeLocation(HillPos(c.goal.x,c.goal.z,-12));
+        Mesh board;
+        board.box({},{92,7,67},carbon);
+        board.box(front*2,{90,5,65},gold);
+        board.box(front*4,{86,3,61},Paint{0x092149});
+        for(double side:{-1.,1.}){
+            for(double h:{-29.,29.})
+                board.oval({side*42,-5,h},{1.4,1.4,1.4},ivory);
+            for(int j=0;j<7;++j)for(int k=0;k<2;++k)
+                board.box({side*(33.+k*5),-6.,(j-3)*5.},{5,1,5},(j+k)%2?ivory:carbon);
+        }
+        for(int i=-1;i<=1;++i)for(int side:{-1,1})
+            board.beam({i*14.-5,-7.,side*12.},{i*14.+5,-7.,0},2.4,2.4,i?gold:mint);
+        FinishBoard=Model(board);
+        FinishBoard->SetRelativeLocation(HillPos(c.goal.x,c.goal.z+54,-12));
+        Mesh grin;
+        auto lip=[](double u){return Vec{5.58-.72*u*u,2.95*u,29.52+1.12*u*u};};
+        for(int i=0;i<16;++i)
+            grin.beam(lip(i/8.-1.),lip((i+1)/8.-1.),.24,.24,black);
+        FinishSmile=Model(grin);
+        FinishSmile->SetVisibility(false);
+        if(RunnerParts.Num()==5)
+            FinishSmile->AttachToComponent(RunnerParts[0],FAttachmentTransformRules::KeepRelativeTransform);
         if(c.goalMode==3)StudioBoss=c.fireBoss?Model(fireBreather()):BuildShip();
     }
     for(size_t i=0;i<c.pads.size();++i)
@@ -661,6 +694,15 @@ void AGaleMode::BuildHill()
                    {f.x+w+80,193,top},{f.x-w-80,193,top},bark);
         for(double side:{-1.,1.})
         {
+            // Share the gap between nearby waterfalls. Wide default banks
+            // otherwise cover the next curtain from the gameplay camera.
+            double bankWidth=99.;
+            for(auto other:c.falls){
+                double gap=(other.x-f.x)*side-w-other.width*.5;
+                if((other.x-f.x)*side>0)
+                    bankWidth=std::min(bankWidth,std::max(0.,gap*.5));
+            }
+            if(bankWidth<=0)continue;
             auto edge=[&](double z,double extra)
             {
                 double d=top-z;
@@ -670,7 +712,7 @@ void AGaleMode::BuildHill()
             for(double z=top;z>-584;z-=16)
             {
                 auto p=edge(z,0),q=edge(z-16,0);
-                Vec a=edge(z,99),b=edge(z-16,99);
+                Vec a=edge(z,bankWidth),b=edge(z-16,bankWidth);
                 if(side>0) banks.quad(q,b,a,p,bark);
                 else banks.quad(b,q,p,a,bark);
             }
@@ -911,6 +953,7 @@ void AGaleMode::PresentHill(FVector Feet,double Pitch,double Time,bool Show)
     bool braking=Run.skid && Run.grounded && Run.map.hill();
     if(braking) phase=.98;
     double bob=pace*std::abs(std::sin(phase))*3+.44*std::sin(Time*3);
+    double pose=FinishBoard && Run.won?FMath::SmoothStep(.54,1.32,AfterGoal):0.;
     FRotator root(Pitch,0,0);
     for(int i=0;i<RunnerParts.Num();++i)
     {
@@ -919,7 +962,7 @@ void AGaleMode::PresentHill(FVector Feet,double Pitch,double Time,bool Show)
         if(!Show) continue;
         double swing=i==0 ? (braking ? -19. : -pace*13) : (i%2?1.:-1.)*(i<3?-49.:61.)*std::sin(phase)*pace;
         if(i==1 || i==2) swing-=pace*32;
-        FQuat orient=root.Quaternion()*FRotator(0,Run.facing>0?27:153,0).Quaternion()
+        FQuat orient=root.Quaternion()*FRotator(0,FMath::Lerp(Run.facing>0?27.:153.,90.,pose),0).Quaternion()
             *FRotator(swing,0,0).Quaternion();
         limb->SetRelativeLocationAndRotation(Feet+root.RotateVector(HillPos(0,Joint[i]+bob+(i>=3 ? 5.*pace*std::max(0.,(i==3?1.:-1.)*std::cos(phase)) : 0.))),orient);
     }
@@ -1014,7 +1057,16 @@ void AGaleMode::PresentHill(FVector Feet,double Pitch,double Time,bool Show)
         for(size_t j=0;j<c.swings.size();++j)
             Features[n++]->SetRelativeRotation(FRotator(FMath::RadiansToDegrees(Run.swingAngle(j)),0,0));
     }
-    if(StudioPole)StudioPole->SetVisibility(Run.poleReady());
+    for(int i=0;i<CheckLights.Num();++i)
+        CheckLights[i]->SetVisibility(c.posts[i].x<=Run.respawn && Run.respawn>0);
+    if(StudioPole){
+        StudioPole->SetVisibility(Run.poleReady());
+        FinishBoard->SetVisibility(Run.poleReady());
+        FinishSmile->SetVisibility(pose>.8 && RunnerParts.Num()==5);
+        double turns=2.+std::floor(std::abs(FinishSpeed)/3.);
+        double t=std::min(1.,AfterGoal/2.1);
+        FinishBoard->SetRelativeRotation(FRotator(0,FinishDir*360.*turns*(1.-FMath::Cube(1.-t)),0));
+    }
     if(StudioBoss)
     {
         auto body=Run.guardian();
@@ -1026,7 +1078,7 @@ void AGaleMode::PresentHill(FVector Feet,double Pitch,double Time,bool Show)
         double t=Run.ticks-Run.springTick;
         double extension=i==Run.springIndex ? std::max(0.,1.-std::abs(t-4.)/7.) : 0.;
         double angle=c.padAngle(i);
-        SpringHeads[i]->SetRelativeLocationAndRotation(HillPos(c.pads[i],c.springZ[i]+(angle?10:-8)),FRotator(-FMath::RadiansToDegrees(angle),0,0));
+        SpringHeads[i]->SetRelativeLocationAndRotation(HillPos(c.pads[i],c.springZ[i]+(std::cos(angle)<-.9999?0:angle?10:-8)),FRotator(-FMath::RadiansToDegrees(angle),0,0));
         SpringHeads[i]->SetRelativeScale3D(FVector(1,1,1+extension));
     }
     for(int i=0;i<Props.Num();++i)

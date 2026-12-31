@@ -1,10 +1,36 @@
 #include "../Source/Gale/Run.h"
 #include "../Source/Gale/Atelier.h"
+#include "../Source/Gale/Series.h"
 #include <cassert>
 #include <fstream>
 #include <iostream>
 int main(){
     using namespace Gale;
+    Series series;
+    assert(series.read("b\na_1 play\nb_1 play\nc_1 draft\nd_1 play\n"));
+    assert(series.index(series.selected)==1 && series.next(false,0)==0);
+    series.current="a";
+    assert(series.next(false,0)==1);
+    series.current="b";
+    assert(series.next(true,22)==3);
+    series.current="d";
+    assert(series.next(false,0)==0);
+    for(unsigned n=0;n<60;++n){
+        std::vector<std::string> round;
+        for(int i=0;i<3;++i){
+            round.push_back(series.current);
+            int next=series.next(true,n+i);
+            assert(next>=0 && next!=2 && series.levels[next].id!=series.current);
+            series.current=series.levels[next].id;
+        }
+        assert(round[0]!=round[1] && round[1]!=round[2] && round[0]!=round[2]);
+    }
+    series.current="b";
+    assert(series.read("b\nd_2 play\nb_3 play\na_1 play\n") && series.next(false,0)==2);
+    assert(!series.read("bad\n../bad_1 play\n"));
+    assert(series.read("a\na_1 play\n"));
+    series.current="a";
+    assert(series.next(true,1)==-1 && series.next(false,1)==0);
     Course original=jungleCourse(),copy;
     std::ifstream file("Intermediate/Checks/Island.track");
     std::ostringstream data;data<<file.rdbuf();
@@ -222,6 +248,28 @@ int main(){
         }
         assert(speed<7 ? !launched && peak<-168 : launched && peak>0 && r.z<-160);
     }
+    // A steep sloped continuation is part of the pipe, even on older
+    // tracks with no exported tangent. Entry speed alone determines height.
+    Course bank;
+    assert(atelier("Atelier1 0 1700\nground 0 0 0 0 0 0 0 0\nground 500 0 0 0 0 0 0 0\n"
+        "ground 560 25 0 0 0 0 0 0\nground 578 69 0 0 0 0 0 0\nground 580 80 0 0 0 0 0 0\n"
+        "ground 588 144 0 0 0 0 0 0\nground 1700 144 0 0 0 0 0 0\n"
+        "fillet 500 0 80 80 0 0 0 0\nend",bank));
+    for(double speed:{3.,5.,6.,10.}){
+        double walkingPeak=0;
+        for(bool roll:{false,true}){
+            r.start(bank);r.x=500;r.vx=speed;r.rolling=roll;
+            double peak=0;bool returned=false;
+            for(int i=0;i<130;++i){
+                r.step({1});peak=std::max(peak,r.z);
+                returned|=r.vx<0 && r.x<500;
+            }
+            if(speed<6)assert(returned && peak<144 && std::abs(peak-speed*speed/.24)<.1);
+            else assert(peak>144 && r.x>588);
+            if(!roll)walkingPeak=peak;
+            else assert(std::abs(peak-walkingPeak)<.01);
+        }
+    }
     std::ifstream edges("Intermediate/Checks/Edges.track");
     std::ostringstream edgeData;edgeData<<edges.rdbuf();
     assert(atelier(edgeData.str(),copy));
@@ -241,6 +289,46 @@ int main(){
         assert(r.vx==dir*19 && r.springIndex>=0);
         r.start(copy);r.x=pad-dir*5;r.z=-224;r.vx=dir*6;
         for(int tick=0;tick<6;++tick){r.step({dir});assert(r.springIndex<0 && dir*r.vx>0);}
+    }
+    r.start(copy);
+    r.map.pads={900};r.map.springZ={-130};r.map.springPower={12};r.map.padAngles={tau/2};
+    r.x=900;r.z=-188;r.grounded=false;r.vz=6;r.step({0,false,true});
+    assert(r.springIndex==0 && r.vz==-12);
+    // A lower strip between connected top faces must not stop either
+    // direction, even when a tapered wall ends under their common corner.
+    copy.pads.clear();
+    copy.decks={{200,300,45,20,30,150,125},
+                {300,308,20,-105,30,125,0},
+                {300,305,20,18.75,30,0,100},
+                {305,390,18.75,-2.5,30,100,100}};
+    for(int dir:{-1,1})for(double speed:{2.,6.,11.}){
+        r.start(copy);
+        r.support=dir>0?0:3;r.x=300-dir*30;r.z=r.deckTop(r.support,r.x);r.vx=dir*speed;
+        for(int i=0;i<60 && dir*(r.x-300)<20;++i){
+            r.step({dir});
+            assert(r.grounded && r.vx*dir>0);
+        }
+        assert(dir*(r.x-300)>=20);
+    }
+    // A sagging bridge meets the short tapered end of a solid ledge.
+    copy.decks={{294,454,-3,-3,1},{180,300,0,0,30,90,90},{300,300.4,0,-90,30,90,0}};
+    r.start(copy);r.x=350;r.z=-3;r.support=0;r.vx=-5;
+    for(int tick=0;tick<18;++tick)r.step({-1});
+    assert(r.x<280 && r.grounded && r.z==0);
+    // Old tracks can have a zero exit angle on a one-unit-wide riser.
+    for(int dir:{-1,1}){
+        std::ostringstream track;
+        track<<"Atelier1 0 1700\n";
+        auto point=[&](double x,double z){track<<"ground "<<850+dir*x<<" "<<z<<" 0 0 0 0 0 0\n";};
+        point(-850,0);point(0,0);point(36,9);point(56,30);point(64,68);
+        point(65,90);point(66,230);point(850,230);
+        track<<"fillet "<<(dir>0?850:785)<<" 0 65 90 0 0 0 0\n"
+             <<"spring "<<850-dir*145<<" 6 0 0 19 "<<dir*90<<" 0 0\nend";
+        assert(atelier(track.str(),copy));
+        r.start(copy);r.x=850-dir*118;r.z=0;r.vx=-dir*5;
+        double peak=0;
+        for(int tick=0;tick<80;++tick){r.step({-dir});peak=std::max(peak,r.z);}
+        assert(peak>230);
     }
     std::cout<<"Gale Studio: cliff takeoff, bank launch and side spring contact OK\n";
     std::cout<<"Gale Studio: loop leads and quarter pipe momentum OK\n";

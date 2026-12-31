@@ -246,6 +246,31 @@ struct Course
         return ground(at);
     }
     std::vector<Deck> decks;
+    // The scan converter may interleave multiple floors in the same X span.
+    // Match the endpoints in world space, preferring the shallow continuation.
+    int neighbor(int index,int dir) const {
+        const auto& d=decks[index];
+        double end=dir>0?d.right:d.left, height=dir>0?d.b:d.a;
+        auto matches=[&](const Deck& e){
+            return e.block() && std::abs(end-(dir>0?e.left:e.right))<.001 &&
+                std::abs(height-(dir>0?e.a:e.b))<.001 &&
+                (dir>0?e.right>end:e.left<end);
+        };
+        int candidate=index+dir;
+        if(candidate>=0 && candidate<int(decks.size()) && matches(decks[candidate])){
+            const auto& e=decks[candidate];
+            if(std::abs(e.b-e.a)<4*(e.right-e.left))return candidate;
+        }
+        int best=-1;
+        double slope=1e12;
+        for(int i=0;i<int(decks.size());++i){
+            const auto& e=decks[i];
+            if(!matches(e))continue;
+            double grade=std::abs(e.b-e.a)/(e.right-e.left);
+            if(grade<slope){slope=grade;best=i;}
+        }
+        return best;
+    }
     std::vector<Shelf> tunnels;
     std::vector<Foe> foes;
     std::vector<SpikeBed> spikes;
