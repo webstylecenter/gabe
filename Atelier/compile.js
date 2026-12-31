@@ -140,7 +140,10 @@ function lipDepth(o,u,side){
  return 12+Math.min(84,o.w/16*9)*(side<0?1-u:u)
 }
 function treeSocket(tree){
- return [tree.x+Math.min(tree.w*.28,42),tree.y+tree.h*.63-19]
+ const id=tree.model||0;
+ if(!id)return [tree.x+Math.min(tree.w*.28,42),tree.y+tree.h*.63-19];
+ const reach=Math.min(46,Math.max(24,tree.w*[0,.30,.32,.29][id]));
+ return [tree.x+reach,tree.y+Math.max(41,tree.h*[0,.55,.49,.53][id])-19]
 }
 function mounted(o,m){
  const tree=o.treeId&&m.items.find(q=>q.t==='tree'&&q.id===o.treeId);
@@ -267,7 +270,9 @@ function compile(m){
   }
   if(['cliff','bush','tree'].includes(t)){
    need(o,h>=8&&h<=2000&&Math.abs(o.layer)===1,'Check scenery layer and height');
-   line('decor',x,y,w,h,['cliff','bush','tree'].indexOf(t),o.layer,t==='tree'&&o.id&&m.items.some(q=>q.treeId===o.id)?1:0);continue
+   const model=t==='tree'?o.model??0:0;
+   need(o,Number.isInteger(model)&&model>=0&&model<=3,'Unknown palm model');
+   line('decor',x,y,w,h,['cliff','bush','tree'].indexOf(t),o.layer,t==='tree'&&o.id&&m.items.some(q=>q.treeId===o.id)?1:0,model);continue
   }
   if(t==='ramp'){need(o,w>=16&&h>=0&&a>=1&&a<=20&&depth<=512,'Ramp must rise to the right');line(t,x,y,w,h,a,depth,o.bend||0);continue}
   if(t==='loop'){

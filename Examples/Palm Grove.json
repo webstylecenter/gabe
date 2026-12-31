@@ -1,0 +1,58 @@
+{
+  "name": "Palm Grove",
+  "camera": 3,
+  "environment": 3,
+  "finish": 1536,
+  "freeEnd": true,
+  "music": "-",
+  "items": [
+    {
+      "t": "ground",
+      "x": 0,
+      "y": 0
+    },
+    {
+      "t": "ground",
+      "x": 1536,
+      "y": 0
+    },
+    {
+      "t": "start",
+      "x": 394,
+      "y": 0
+    },
+    {
+      "t": "tree",
+      "x": 231,
+      "y": 0,
+      "w": 108,
+      "h": 144,
+      "model": 1,
+      "rooted": true,
+      "id": "palm-1",
+      "layer": -1
+    },
+    {
+      "t": "tree",
+      "x": 341,
+      "y": 0,
+      "w": 82,
+      "h": 144,
+      "model": 2,
+      "rooted": true,
+      "id": "palm-2",
+      "layer": -1
+    },
+    {
+      "t": "tree",
+      "x": 491,
+      "y": 0,
+      "w": 106,
+      "h": 144,
+      "model": 3,
+      "rooted": true,
+      "id": "palm-3",
+      "layer": -1
+    }
+  ]
+}

@@ -31,7 +31,20 @@ int main(){
     assert(series.read("a\na_1 play\n"));
     series.current="a";
     assert(series.next(true,1)==-1 && series.next(false,1)==0);
+    // A previous publication used the same grip coordinates for every model.
+    Course rooted;
+    assert(atelier("Atelier1 0 1200\nground 0 0 0 0 0 0 0 0\nground 1200 0 0 0 0 0 0 0\n"
+        "block 100 120 200 40 14 14 31 0\ndecor 200 147 100 200 2 -1 1 3\n"
+        "bot 228 254 96 0 8 0 1 -1\ndecor 200 5 100 200 2 -1 0 2\nend",rooted));
+    auto& palm=rooted.decorations[0];
+    assert(palm.z==140 && palm.oneWay && palm.bury>0 && palm.bury<14);
+    assert(rooted.decorations[1].z==0 && !rooted.decorations[1].oneWay);
+    assert(rooted.foes[0].hanging && rooted.guards[0]==palm.monkey().x && rooted.foes[0].z==227);
     Course original=jungleCourse(),copy;
+    std::ifstream palms("Intermediate/Checks/PalmGrove.track");
+    std::ostringstream grove;grove<<palms.rdbuf();
+    assert(atelier(grove.str(),copy) && copy.decorations.size()==3);
+    for(int i=0;i<3;++i)assert(copy.decorations[i].model==i+1 && copy.decorations[i].layer==-1);
     std::ifstream file("Intermediate/Checks/Island.track");
     std::ostringstream data;data<<file.rdbuf();
     assert(atelier(data.str(),copy));

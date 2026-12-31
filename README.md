@@ -18,6 +18,12 @@ Run [Start-Gale-Studio.bat](Start-Gale-Studio.bat). It starts a local Node.js se
 4. Place a **Test spawn** to try a specific section. Remove it to start at the beginning. New courses grow with your layout. They have no automatic finish. Angel Island keeps its original event positions, water zones, hollow tree and special puzzle logic.
 5. Choose **Publish all** or press **Ctrl+S**. Click the running Play viewport and press **6** to restart with the latest published layout. Press **2** to load the original Angel Island. A layout change does not require a C++ build.
 
+### Palm models
+
+Select a tree on its Background or Foreground layer. Under **Properties → Palm model**, choose Gale, Fan palm, Realistic or Animated. The thumbnail is a still preview. The animated tree plays its imported clip in Unreal. Width, height, support and monkey attachment stay with the tree. Existing trees default to Gale. The base snaps to the closest surface by height. Use **Support** to choose a specific floor on stacked routes. The trunk extends into the surface, and the branch and monkey grip follow the selected model. Older published levels resolve their tree heights during loading.
+
+Open `Examples/Palm Grove.json` in a new tab to compare the three imported trees. Select **Publish all** and press **6** during Play. This example has no goal and is skipped during normal progression.
+
 ### Level music
 
 Put MP3 files directly in `Content/Music`. Use **Refresh music** in the Course settings, choose **Level music** in each tab and click **Publish all**. Press **6** during Play to reload the selected level. The project stores the filename, so select it again after renaming a file. New songs do not need a number. The default is 04 for S2E1 and new levels, 05 for Peter Island and 08 for Angel Island. **No level music** leaves event music enabled.
@@ -103,7 +109,7 @@ Water zones include a curved far shore, a rippling surface, shoreline plants and
 - Gale stores the fastest completed time for each compiled Studio layout in `Saved/CourseBest-*.txt`. The time comparison uses the previous personal best. A test spawn makes a run unranked. Changing the compiled layout starts a separate record. Older courses retain their finish until replaced or removed.
 - Select **Boulder** and change **Rock height** or drag the upper handle to resize it from its base. The lower handle moves only the base. **Extend to floor** keeps the top in place and fits the base to the nearest surface below the center. **Rest on floor** preserves the height.
 - **Crumble** automatically places the thick end against the closest supporting edge. Choose **Wall side** to override it when both ends touch a floor. The tip falls first.
-- Place or drag a tree near the desired ground, floor or platform. **Support** lists surfaces at that X by height. Choose **Manual** to unlock the height. A supported tree moves with its floor when you edit the layout. Select a tree and click **Attach monkey**. The branch and monkey follow the tree. Select a loose monkey and choose **Add tree under monkey** to fit a new background tree between its tail and the floor below. You can also attach it to the nearest tree. Drag the enemy away to detach it.
+- Place or drag a tree near the desired ground, floor or platform. **Support** lists surfaces at that X by height. Choose the surface that should hold the tree. A supported tree moves with its floor when you edit the layout. Select a tree and click **Attach monkey**. The branch and monkey follow the tree. Select a loose monkey and choose **Add tree under monkey** to fit a new background tree between its hands and the floor below. You can also attach it to the nearest tree. Drag the enemy away to detach it.
 
 ### Curves and underground routes in legacy layouts
 

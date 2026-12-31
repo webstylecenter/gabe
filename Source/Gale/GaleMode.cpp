@@ -793,7 +793,7 @@ void AGaleMode::BuildCoast()
     for(size_t I=0;I<Run.dead.size();++I)
     {
         bool detailed=imported && Course.foes[I].kind==Gale::Kind::Crab;
-        Guards.Add(Course.jungle || Course.workshop ? Model(Art::jungleRobot(Course.foes[I].kind)) : detailed ? Model(crab[0]) : Course.hill() ? Model(Art::machine(Course.foes[I].kind)) : Model(Drone));
+        Guards.Add(Course.jungle || Course.workshop ? Model(Art::jungleRobot(Course.foes[I].kind,Course.foes[I].hanging)) : detailed ? Model(crab[0]) : Course.hill() ? Model(Art::machine(Course.foes[I].kind)) : Model(Drone));
         if(!Course.hill()) continue;
         auto kind=Course.foes[I].kind;
         auto moving=Art::machinePart(kind);

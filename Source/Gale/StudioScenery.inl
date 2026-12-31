@@ -1,18 +1,62 @@
+// Instances share the two static meshes. Each rig has its own animation phase.
+UInstancedStaticMeshComponent* PalmBatches[3]={};
+USkeletalMesh* PalmRig=nullptr;
+UAnimSequence* PalmClip=nullptr;
+auto PlacePalm=[&](const Gale::Course::Decoration& tree,double depth){
+    const int id=tree.model;
+    if(id<1 || id>3)return false;
+    FVector origin=HillPos(tree.x,tree.z-tree.bury,-depth);
+    auto transform=[&](const FBox& bounds){
+        FVector size=bounds.GetSize();
+        double width=4.*tree.width/FMath::Max(size.X,1.);
+        // Keep the canopy behind the player and the trunk inside the turf.
+        double thickness=FMath::Min(width,8.*(FMath::Abs(depth)-6.)/FMath::Max(size.Y,1.));
+        FVector scale(width,thickness,4.*(tree.height+tree.bury)/FMath::Max(size.Z,1.));
+        return FTransform(FQuat::Identity,origin-FVector(0,0,bounds.Min.Z*scale.Z),scale);
+    };
+    auto prepare=[&](UPrimitiveComponent* component){
+        component->SetupAttachment(Stage->GetRootComponent());
+        component->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        component->SetGenerateOverlapEvents(false);
+        component->SetCanEverAffectNavigation(false);
+    };
+    if(id==3){
+        if(!PalmRig)PalmRig=LoadObject<USkeletalMesh>(nullptr,TEXT("/Game/Palms/Palm3.Palm3"));
+        if(!PalmClip)PalmClip=LoadObject<UAnimSequence>(nullptr,TEXT("/Game/Palms/Palm3_Anim.Palm3_Anim"));
+        if(!PalmRig || !PalmClip)return false;
+        auto* palm=NewObject<USkeletalMeshComponent>(Stage.Get());
+        prepare(palm);
+        palm->SetSkeletalMesh(PalmRig);
+        palm->SetRelativeTransform(transform(PalmRig->GetBounds().GetBox()));
+        palm->VisibilityBasedAnimTickOption=EVisibilityBasedAnimTickOption::OnlyTickPoseWhenRendered;
+        palm->RegisterComponent();
+        palm->PlayAnimation(PalmClip,true);
+        palm->SetPosition(FMath::Frac(FMath::Abs(tree.x)*.0231)*PalmClip->GetPlayLength(),false);
+        return true;
+    }
+    auto*& batch=PalmBatches[id];
+    if(!batch){
+        auto* asset=LoadObject<UStaticMesh>(nullptr,id==1?TEXT("/Game/Palms/Palm1.Palm1"):TEXT("/Game/Palms/Palm2.Palm2"));
+        if(!asset)return false;
+        batch=NewObject<UInstancedStaticMeshComponent>(Stage.Get());
+        prepare(batch);
+        batch->SetStaticMesh(asset);
+    }
+    batch->AddInstance(transform(batch->GetStaticMesh()->GetBoundingBox()));
+    return true;
+};
 // Camera looks toward positive art Y. Scenery is outside the collision plane.
 for(auto d:c.decorations)
 {
-    double depth=d.layer>0?-74.:d.mounted?27.:50.;
-    Vec base{d.x,depth,d.z};
     if(d.kind==2)
     {
-        Static.tube(base-up*12,base+up*d.height,d.width*.1,d.width*.04,bark,10);
+        // Block platforms span art Y = 4..38, regular banks span -38..38.
+        double depth=d.layer>0 && !d.oneWay ? -24. : 22.;
+        Vec base{d.x,depth,d.z};
+        if(d.mounted)palmPerch(Static,d,base);
+        if(PlacePalm(d,depth))continue;
+        Static.tube(base-up*d.bury,base+up*d.height,d.width*.1,d.width*.04,bark,10);
         for(double sign:{-1.,1.})Static.tube(base+up*19,base+right*(d.width*.23*sign)-up*5,d.width*.086,2,bark,8);
-        if(d.mounted)
-        {
-            Vec joint{d.x+std::min(d.width*.28,42.),0,d.z+d.height*.63};
-            Static.tube(base+up*(d.height*.55),joint,9,5,bark,10);
-            Static.tube(joint,joint+right*12,5,3,bark,8);
-        }
         for(int i=0;i<11;++i)
         {
             double u=i*.57;
@@ -21,6 +65,7 @@ for(auto d:c.decorations)
         }
     }
 }
+for(auto* batch:PalmBatches)if(batch)batch->RegisterComponent();
 for(size_t i=1;i<c.profile.size();++i)
 {
     auto a=c.profile[i-1],b=c.profile[i];

@@ -86,3 +86,13 @@ build('Edges',{finish:1500,items:[
   assert.throws(()=>compile({...sample,music}),/level MP3/);
  }
 }
+
+{
+ const sample=require('../Examples/Palm Grove.json');
+ build('PalmGrove',sample);
+ const tree=sample.items.find(o=>o.t==='tree');
+ delete tree.model;
+ require('node:assert/strict').match(compile(sample),/decor 231 0 108 144 2 -1 0 0/);
+ tree.model=4;
+ require('node:assert/strict').throws(()=>compile(sample),/Unknown palm model/);
+}

@@ -116,6 +116,15 @@ function demo(){
 }
 function toast(s){$('toast').hidden=false;$('toast').textContent=s;clearTimeout(timer);timer=setTimeout(()=>$('toast').hidden=true,4400)}
 const seriesKey='gale-studio-series-1',views=new Map();
+const palms=[],palmNames=['Gale','Fan palm','Realistic','Animated'];
+async function loadPalms(){
+ const result=await fetch(api+'/palms');
+ if(!result.ok)throw Error('Palm previews unavailable');
+ const sources=await result.json();
+ await Promise.all(sources.map(async(src,i)=>{
+  const image=new Image();image.src=src;await image.decode();palms[i+1]=image
+ }));
+}
 let series,dragTab,api='',musicFiles=[],musicReady=false;
 async function refreshMusic(){
  const response=await fetch(api+'/music',{cache:'no-store'});
@@ -163,7 +172,7 @@ function openTab(id){
  if(id===series.active)return;
  if(pen)return toast('Finish your contour first');
  views.set(series.active,{cam,undo:undo.splice(0),redo:redo.splice(0)});
- series.active=id;m=activeEntry().level;
+ series.active=id;m=activeEntry().level;syncTrees();
  const v=views.get(id);
  cam=v?.cam||{x:320,y:m.blocks?-64:80,s:Math.min(1,W/800)};
  if(v){undo.push(...v.undo);redo.push(...v.redo)}
@@ -299,7 +308,11 @@ function draw(g,o,s,icon=false){
  if(scenic.includes(t)){
   drawDecor(g,o);
   if(t==='tree'&&o.id&&m.items.some(q=>q.treeId===o.id)){
-   const [u,v]=treeSocket(o);line(g,[[x,y+h*.54],[u,v+19],[u+12,v+19]],'#956443',8)
+   const [u,v]=treeSocket(o),id=o.model||0,grip=v+19;
+   const start=grip-Math.min(28,h*[.11,.11,.085,.13][id]);
+   line(g,[[x,start],[(x+u-12)/2,grip-(grip-start)*.32],[u-12,grip],[u+17,grip]],
+    ['#956443','#aa7345','#8e7863','#d88638'][id],6);
+   for(const rise of [-6,2,10])line(g,[[u+17,grip],[u+26,grip+5],[u+31,grip+rise]],['#499553','#598638','#96a331','#97c93e'][id],3)
   }
   return
  }
@@ -596,8 +609,8 @@ map.onpointermove=e=>{
    if(drag.j!==0)sel.h=clamp(py-y,-3200,-16)
   }
  }
- else if(t==='tree'&&sel.rooted){
-  sel.x=drag.new?px:x+snap(dx/cam.s);rootTree(sel,py)
+ else if(t==='tree'){
+  sel.x=drag.new?px:x+snap(dx/cam.s);rootTree(sel,drag.new?py:y+snap(-dy/cam.s))
  }
  else if(drag.new&&tool==='circle'){sel.nodes=roundNodes(Math.max(24,snap(Math.hypot(px-x,py-y))))}
  else if(sel.nodes&&drag.j>=0){sel.nodes[drag.j].splice(0,2,drag.handle[0]-x+snap(dx/cam.s),drag.handle[1]-y+snap(-dy/cam.s))}
@@ -745,13 +758,29 @@ function panel(){
    }
   }
   if(t==='tree'){
+   add(view,'h3','Palm model');
+   const choices=add(view,'div','','palmChoices');
+   for(const [id,title] of palmNames.entries()){
+    const choice=add(choices,'button','');
+    choice.setAttribute('aria-pressed',String((o.model??0)===id));
+    choice.onclick=()=>{if((o.model??0)===id)return;remember();o.model=id;changed()};
+    if(id&&palms[id]){
+     const image=add(choice,'img','');image.alt='';image.src=palms[id].src
+    }else{
+     const icon=add(choice,'canvas','');icon.width=icon.height=144;
+     const ctx=icon.getContext('2d');ctx.translate(72,137);ctx.scale(1,-1);
+     drawDecor(ctx,{x:0,y:0,t:'tree',w:94,h:130});
+     if(id)choice.disabled=true
+    }
+    add(choice,'span',title)
+   }
    const levels=supportLevels(m,o.x).sort((a,b)=>b.y-a.y);
    const select=add(add(view,'label','Support'),'select','');
-   select.add(new Option('Manual','-1'));
+   if(!levels.length)select.add(new Option('No floor here','-1'));
    levels.forEach(({o:p,y},i)=>select.add(new Option((p?defs[p.t][0]:'Ground')+' · '+num(y),i)));
-   select.value=o.rooted?levels.findIndex(q=>(q.o?.id||null)===(o.supportId||null)&&!!q.o===!!o.supportId):-1;
+   select.value=levels.findIndex(q=>q.o?.id===o.supportId&&!!q.o===!!o.supportId&&Math.abs(q.y-o.y)<.06);
    select.onchange=()=>{remember();rootTree(o,o.y,levels[+select.value]||null);changed()};
-   add(view,'p','Drag near a floor to follow it, or select a support by height. Manual unlocks height.','small');
+   add(view,'p','Drag the base near a floor or select a support by height. The trunk extends into the surface.','small');
    if(!o.id||!m.items.some(q=>q.treeId===o.id))btn(view,'Attach monkey',()=>{
     remember();const bot=create('2saru',o.x,o.y);attach(bot,o);m.items.push(bot);switchLayer(0);sel=bot;changed()
    })
@@ -904,6 +933,7 @@ function panel(){
  for(const o of notes)btn(n,'?  '+o.x+' · '+(o.text||'Empty'),()=>{choose('pick');sel=o;cam={x:o.x,y:o.y,s:1};panel();dirty=true},'note')
 }
 async function publish(){
+ if(!palms[3]&&series.levels.some(e=>e.level.items.some(o=>o.t==='tree'&&o.model)))return toast('Restart Gale Studio before publishing palm models');
  if(!musicReady && series.levels.some(e=>e.level.music))return toast('Run Start-Gale-Studio.bat and refresh before publishing music');
  if(pen)return toast('Finish your contour first · Enter to open or click the first node to close');
  try{
@@ -1004,6 +1034,11 @@ function paintCave(g,o,s,icon){
  }
 }
 function drawDecor(g,o){
+ if(o.t==='tree'&&o.model&&palms[o.model]){
+  const width=o.w*[0,1.34,2.08,1.44][o.model];
+  g.save();g.translate(o.x,o.y);g.scale(1,-1);
+  g.drawImage(palms[o.model],-width/2,-1.035*o.h,width,1.07*o.h);g.restore();return
+ }
  const {x,y,w,h,t}=o;
  if(t==='cliff'){
   for(let i=-3;i<=3;i++)circle(g,x+i*w/7,y+h*.32,Math.min(w/6,h*.5),'#675950');
@@ -1184,7 +1219,7 @@ function rockFloor(o){
 function rootTree(tree,y,level=nearestLevel(tree.x,y)){
  delete tree.supportId;delete tree.supportOffset;tree.rooted=!!level;
  if(!level)return;
- if(m.blocks&&!level.o){tree.rooted=false;return}
+ if(m.blocks&&!level.o){tree.rooted=false;tree.y=num(y);return}
  tree.y=num(level.y);
  if(level.o){
   tree.supportId=level.o.id??=crypto.randomUUID();
@@ -1193,18 +1228,19 @@ function rootTree(tree,y,level=nearestLevel(tree.x,y)){
 }
 function syncTrees(){
  const trees=m.items.filter(q=>q.t==='tree');
+ for(const q of trees)if(!q.rooted)rootTree(q,q.y);
  if(trees.some(q=>q.rooted)){
   const ps=terrainPoints();
   for(const q of trees)if(q.rooted){
    if(!q.supportId){if(!m.blocks)q.y=num(atLine(ps,q.x));continue}
    const p=m.items.find(o=>o.id===q.supportId);
-   if(!p){rootTree(q,q.y,null);continue}
+   if(!p){rootTree(q,q.y);continue}
    if(isBlock(p)){
     if(!drag&&sel===q)q.supportOffset=q.x-p.x;
     q.x=p.x+q.supportOffset;
     try{
      const y=blockLevels(p,q.x).sort((a,b)=>Math.abs(a-q.y)-Math.abs(b-q.y))[0];
-     if(y!=null)q.y=num(y)
+     if(y!=null)q.y=num(y);else rootTree(q,q.y)
     }catch{}
     continue
    }
@@ -1229,6 +1265,10 @@ function goal(){return m.items.find(q=>['boss','pole'].includes(q.t))}
  }
  const response=await fetch('/series');
  if(response.status===404)api='http://127.0.0.1:48262';
+ try{await loadPalms()}catch{
+  const fallback=api;api='http://127.0.0.1:48264';
+  try{await loadPalms()}catch{api=fallback;toast('Run Start-Gale-Studio.bat and refresh for palm models')}
+ }
  try{await refreshMusic()}catch{
   const previous=api;
   api='http://127.0.0.1:48263';
@@ -1260,6 +1300,6 @@ function goal(){return m.items.find(q=>['boss','pole'].includes(q.t))}
    else toast('Previous local draft available under Level settings')
   }
  }
- m=activeEntry().level;showTabs();
+ m=activeEntry().level;syncTrees();showTabs();
  resize();cam.s=Math.min(W/800,1);library();choose('pick');new ResizeObserver(resize).observe(map);requestAnimationFrame(render)
 })().catch(e=>toast(e.message));

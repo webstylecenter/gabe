@@ -104,8 +104,47 @@ inline Mesh machine(Kind kind)
     }
     return m;
 }
+// The same grip coordinates drive arms, collision and projectile origins.
+inline void palmPerch(Mesh& mesh,const Course::Decoration& tree,Vec root)
+{
+    struct Style { Paint wood,band,green;double radius,sweep,offset; };
+    static constexpr Style styles[]={
+        {bark,{0xa97943},jade,5.,.11,0},
+        {{0x98633e},{0xd8a672},{0x3e6832},4.2,.11,.008},
+        {{0x826957},{0xae936f},{0x8c9427},3.6,.085,.013},
+        {{0xbd692d},{0xf3a742},{0x7fbb26},5.,.13,0}
+    };
+    const auto& style=styles[tree.model];
+    auto seat=tree.monkey();
+    Vec grip{seat.x,0,seat.z+19};
+    Vec stem{root.x+tree.width*style.offset,root.y,grip.z-std::min(28.,tree.height*style.sweep)};
+    Vec start=grip-right*12;
+    auto arc=[&](double t){
+        return stem+(start-stem)*t+up*(t*(1-t)*(start.z-stem.z)*.74);
+    };
+    for(int j=0;j<7;++j){
+        double t=j/7.,u=(j+1)/7.;
+        double r=style.radius+(2.6-style.radius)*t;
+        mesh.tube(arc(t),arc(u),r,style.radius+(2.6-style.radius)*u,style.wood,10);
+        if(j && (tree.model!=3 || j%2))
+            mesh.tube(arc(t),arc(t+.036),r+.35,r+.18,style.band,10);
+    }
+    Vec tip=grip+right*17;
+    mesh.tube(start,tip,2.7,2.15,style.wood,10);
+    // Folded leaflets continue beyond the grip, leaving the face exposed.
+    int count=tree.model==2?7:4;
+    for(int j=0;j<count;++j){
+        double u=double(j)/(count-1);
+        Vec end=tip+right*(8+10*u)+up*(12-21*u)+front*(j%2?3:-3);
+        Vec mid=(tip+end)*.5+up*4;
+        Vec span=(end-tip).cross(front).unit()*(tree.model==2?1.35:2.6);
+        mesh.quad(tip,mid+span,end,mid+front*1.5,style.green.tint(1.13));
+        mesh.quad(tip,mid+front*1.5,end,mid-span,style.green.tint(.78));
+    }
+}
+
 // Armoured jungle robots use the same wheel, claw and wing hinges as the coast.
-inline Mesh jungleRobot(Kind kind)
+inline Mesh jungleRobot(Kind kind,bool hanging=false)
 {
     Mesh m;
     constexpr Paint violet{0x52339a,.3,.45}, blue{0x1678d9,.25,.5};
@@ -137,8 +176,17 @@ inline Mesh jungleRobot(Kind kind)
         for(double s:{-1.,1.})
         {
             m.oval({-8+s*4,-12,11},{2,1,3},black);
-            m.tube({s*7,0,-1},{s*14,0,-14},4,3,steel);
-            m.oval({s*14,0,-14},{5,5,4},gold);
+            if(hanging){
+                Vec elbow{s*16,-2,7},grip{s*11,0,19};
+                m.tube({s*7,0,-1},elbow,3.3,2.7,steel);
+                m.oval(elbow,{3.4,3.4,3.4},bronze);
+                m.tube(elbow,grip,2.7,2.2,alloy);
+                m.oval(grip,{4.6,4.7,4.7},gold);
+                m.oval({s*6,-4,-15},{4,5,3},steel);
+            }else{
+                m.tube({s*7,0,-1},{s*14,0,-14},4,3,steel);
+                m.oval({s*14,0,-14},{5,5,4},gold);
+            }
         }
         return m;
     }

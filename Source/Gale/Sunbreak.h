@@ -31,7 +31,7 @@ struct Loop {
     }
 };
 enum class Kind { Crab, Wasp, Fish, Crawler, Ambush, Missile, Electric, Bloom, Monkey };
-struct Foe { Kind kind; double z; int direction=-1, motion=0; double range=0,speed=1,jumpHeight=264.84375; };
+struct Foe { Kind kind; double z; int direction=-1, motion=0; double range=0,speed=1,jumpHeight=264.84375;bool hanging=false; };
 enum IslandDeck { Lift=16, LogStream, StepRock, DiveRock, RollFloor, RopeBridge,
     FloodGate, FlipStep, MistStone, Ceiling, DashGate, PitStone, FragileLip, Shuttle };
 struct Deck
@@ -211,7 +211,21 @@ struct Course
         }
         bool spans(double at) const {return left<=at && at<=left+width;}
     };
-    struct Decoration {double x,z,width,height;int kind,layer;bool mounted=false;};
+    struct Decoration {
+        double x,z,width,height;
+        int kind,layer;
+        bool mounted=false;
+        int model=0;
+        bool oneWay=false;
+        double bury=6;
+        Point monkey() const {
+            // Keep the grip below the lowest fronds on each imported crown.
+            constexpr double grip[]={.63,.55,.49,.53};
+            constexpr double reach[]={.28,.30,.32,.29};
+            if(!model)return {x+std::min(width*.28,42.),z+height*.63-19};
+            return {x+std::clamp(width*reach[model],24.,46.),z+std::max(41.,height*grip[model])-19};
+        }
+    };
     // 0 legacy course, 1 open build, 2 finish pole, 3 boss with a pole reward.
     int goalMode=0,goalHits=6;
     Point goal;

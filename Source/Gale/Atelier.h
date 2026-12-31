@@ -2,6 +2,48 @@
 #include "Jungle.h"
 namespace Gale
 {
+// Resolve old and new Studio exports after every collision strip is available.
+// Height is a lane hint: a low tree below a ledge must stay in the tunnel.
+inline void plantTrees(Course& m)
+{
+    for(auto& tree:m.decorations){
+        if(tree.kind!=2)continue;
+        const double hint=tree.z;
+        double best=1e30;
+        auto consider=[&](double z,double depth,bool oneWay){
+            const double distance=std::abs(z-hint);
+            if(distance>=best || z<-3000)return;
+            tree.z=z;
+            tree.oneWay=oneWay;
+            tree.bury=std::min(std::clamp(tree.width*.075,4.,12.),depth*.55);
+            best=distance;
+        };
+        if(!m.blocks)consider(m.ground(tree.x),64,false);
+        for(const auto& cave:m.caves)if(cave.spans(tree.x))consider(cave.height(tree.x),48,false);
+        for(const auto& d:m.decks){
+            if(tree.x<d.left || tree.x>d.right || (!d.terrain() && d.type!=1))continue;
+            double top=d.height(tree.x,0,0);
+            double thickness=d.block()?top-d.baseAt(tree.x):d.type==1?12.:d.depth();
+            if(thickness>.01)consider(top,thickness,d.type==31);
+        }
+        if(!tree.mounted)continue;
+        auto seat=tree.monkey();
+        for(size_t i=0;i<m.foes.size();++i){
+            auto& foe=m.foes[i];
+            if(foe.kind!=Kind::Monkey || foe.hanging)continue;
+            auto near=[&](double x,double z){
+                return std::abs(m.guards[i]-x)<.05 && std::abs(foe.z-z)<.05;
+            };
+            if(near(tree.x+std::min(tree.width*.28,42.),hint+tree.height*.63-19) ||
+               near(seat.x,seat.z+hint-tree.z)){
+                m.guards[i]=seat.x;
+                foe.z=seat.z;
+                foe.hanging=true;
+            }
+        }
+    }
+}
+
 // Text records compiled by the browser. The original course never changes.
 inline bool atelier(const std::string& data,Course& result)
 {
@@ -127,7 +169,8 @@ inline bool atelier(const std::string& data,Course& result)
             else if(tag=="decor")
             {
                 if(a<0 || a>2 || (b!=-1 && b!=1) || h<8 || h>2000 || m.decorations.size()>=2048)return false;
-                m.decorations.push_back({x,y,w,h,int(a),int(b),c!=0});
+                if(d<0 || d>3 || d!=int(d) || (d && a!=2))return false;
+                m.decorations.push_back({x,y,w,h,int(a),int(b),c!=0,int(d)});
             }
             else if(tag=="loop")
             {
@@ -216,6 +259,7 @@ inline bool atelier(const std::string& data,Course& result)
             }
         }
     }
+    plantTrees(m);
     result=std::move(m);
     return true;
 }
