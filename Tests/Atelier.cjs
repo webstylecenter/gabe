@@ -1,6 +1,15 @@
 const fs=require('node:fs'),compile=require('../Atelier/compile.js');
 const build=(name,m)=>fs.writeFileSync('Intermediate/Checks/'+name+'.track',compile(m));
 build('Island',require('../Atelier/island.json'));
+// Mirror both a hand-drawn bank and a sampled arc with a slightly folded lip.
+build('Banks',{freeEnd:true,blocks:true,deathY:-500,items:[
+ {t:'start',x:100,y:0},
+ ...[1,-1].flatMap(dir=>[
+  [[0,0],[100,0],[133,3],[166,17],[194,42],[210,76],[219,117],[219,176],[300,176],[300,-80],[0,-80]],
+  [[0,0],[100,0,-30],[201,113],[200.55,178],[300,178],[300,-80],[0,-80]]
+ ].map((nodes,index)=>({t:'wall',closed:true,x:(dir===1?0:700)+index*800,y:0,
+   nodes:nodes.map(([x,y,b=0])=>[x*dir,y,b*dir])})))
+]});
 const items=[];
 function put(t,x,y,w=0,h=0,a=0,b=0,c=0,d=1,depth=48){items.push({t,x,y,w,h,a,b,c,d,depth})}
 for(const [x,y] of [[0,0],[300,0],[500,80],[640,0],[3000,0]])put('ground',x,y);
@@ -96,3 +105,20 @@ build('Edges',{finish:1500,items:[
  tree.model=4;
  require('node:assert/strict').throws(()=>compile(sample),/Unknown palm model/);
 }
+
+{
+ const assert=require('node:assert/strict'),level=require('../Examples/MarbleVale.json');
+ build('Marble',level);
+ const track=compile(level);
+ assert.match(track,/environment 4 /);
+ assert.equal(track.match(/^forge /gm).length,14);
+ const trap=level.items.find(o=>o.t==='press');
+ trap.a=8;
+ assert.throws(()=>compile(level),/matching pressure plate/);
+ trap.a=0;
+ const chase=level.items.find(o=>o.t==='surge');
+ chase.c=chase.w;
+ assert.throws(()=>compile(level),/Trigger/);
+}
+
+build('MZ1',require('../Examples/S1E3 Marble Zone.json'));

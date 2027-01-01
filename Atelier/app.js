@@ -1,6 +1,7 @@
 'use strict';
 const $=id=>document.getElementById(id), map=$('map'),ctx=map.getContext('2d'),mini=$('mini');
-const defs={cork:['Corkscrew',384,144],
+const defs={
+ lava:['Lava pool',224,128],jet:['Fire drop',20,120],surge:['Lava chase',1024,176],plate:['Pressure plate',40],pillar:['Rising pillar',80,160],press:['Spike press',112,128],cube:['Push block',32],piston:['Piston',64,144],cork:['Corkscrew',384,144],
  node:['Add node'],kill:['Death block',96,0,48],three:['3 rings'],
  pool:['Water zone',384,-160],logs:['Falling logs',72,-560],ceilingSpike:['Ceiling spikes'],
  contour:['Contour'],circle:['Circle'],hspring:['Side spring'],dspring:['Diagonal'],pole:['Finish pole'],boss:['Boss'],
@@ -8,7 +9,7 @@ const defs={cork:['Corkscrew',384,144],
  ground:['Ground node'],platform:['Platform',144],wall:['Floor / wall',96,0,48],ramp:['Ramp',176,80,24],solid:['Leaf wall',112,0,160],
  loop:['Loop',96],big:['Large loop',152],tube:['Tunnel',384,-64],vine:['Zip line',304,-96],swing:['Swing'],move:['Moving deck',96,96],lift:['Lift',56,160],bridge:['Bridge',192],rope:['Rope bridge',192],crumble:['Crumble',96],brick:['Weak wall',32],rock:['Boulder',44,0,40],gate:['Dash wall',32,0,128],flip:['Flip step',48],mist:['Mist stone',58],drum:['Spike drum',128],fall:['Waterfall',160],
  ring:['Ring'],mega:['Megaring'],tv:['Monitor'],spring:['Spring'],spike:['Spikes'],post:['Checkpoint'],start:['Test spawn'],note:['AI note'],switch:['Sluice'],path:['Map tunnel'],deck:['Scene prop'],bot:['Enemy']};
-const groups={'Build':'node ground contour circle cave pool platform wall ramp solid kill loop big cork tube','Objects':'ring three mega tv spring hspring dspring spike ceilingSpike post pole boss start note','Mechanisms':'move lift logs bridge rope crumble brick rock gate vine swing fall flip mist drum switch'};
+const groups={'Build':'node ground contour circle cave pool platform wall ramp solid kill loop big cork tube','Marble':'lava jet pillar press piston cube plate surge','Objects':'ring three mega tv spring hspring dspring spike ceilingSpike post pole boss start note','Mechanisms':'move lift logs bridge rope crumble brick rock gate vine swing fall flip mist drum switch'};
 const kinds=['Crab','Wasp','Fish','Crawler','Ambush','Missile','Electric fish','Fire flower','Monkey'];
 const bots={kani:['Crab',0],hachi:['Wasp',1],buta:['Bomber',3],mogura:['Mole',4],fish:['Piranha',2],aruma:['Armadillo',3],musi:['Beetle',3],kamere:['Chameleon',4],yado:['Hermit',0],bat:['Bat',1],usa:['Rabbit',3],brobo:['Robot',5],uni:['Urchin',6],imo:['Caterpillar',3],saru:['Coconut',8],hitode:['Starfish',6],kamaki:['Mantis',4],sandcr:['Sand crab',0],kumo:['Spider',3],mole:['Mole',4],mukade:['Centipede',3],pirani:['Piranha',2],fly:['Fly',1],gamera:['Turtle',3],hotal:['Firefly',1],roll:['Roller',3],soraku:['Cloud',1]};
 const palette=['','182034','3e507c','7384a4','becbdb','f6fcff','f8d84d','ed9326','a23e26','612534','f44352','b92141','ff9889','75d6d1','3696da','204c88'];
@@ -23,6 +24,7 @@ function create(k,x,y){
  const [label,w,h,depth]=defs[k],o={t:k,x,y,w:w||0,h:h||0,depth};
  if(k==='contour'||k==='circle')return {x,y,t:'contour',closed:true,nodes:k==='circle'?roundNodes(84):[[-90,0],[-60,45],[100,45],[65,0,18],[0,-36],[-80,-36]]};
  if(k==='hspring'||k==='dspring')return {...create('spring',x,y),angle:k==='hspring'?90:45};
+ if(forgeTypes.includes(k))Object.assign(o,{a:k==='plate'?1:k==='surge'?3:0,b:k==='jet'?150:240,c:k==='surge'?160:0});
  if(k==='logs')o.a=10;
  if(k==='boss')o.a=6;
  if(k==='tree')o.rooted=true;
@@ -104,6 +106,41 @@ function convertTerrain(){
  compile(next);replace(next);toast('Converted to blocks · Ctrl+Z restores the original terrain')
 }
 
+function marbleVale(){
+ const m={name:'Marble Vale',environment:4,blocks:true,camera:2,freeEnd:true,finish:5312,deathY:-320,items:[]};
+ const put=(t,x,y,w=0,h=0,a=0,b=240,c=0)=>m.items.push({t,x,y,w,h,a,b,c});
+ function floor(x,y,w,depth=320,rise=0){
+  m.items.push({t:'wall',x,y,w,depth,closed:true,startBlock:x===-96,nodes:[[0,0],[w,rise],[w,rise-depth],[0,-depth]]})
+ }
+ function arc(x,y,n=5){for(let i=0;i<n;i++)put('ring',x+24*i,y+Math.round(30*Math.sin(i*Math.PI/(n-1))))}
+ floor(-96,0,480);arc(148,35);
+ put('lava',384,-50,392,270);
+ put('pillar',440,-14,96,116,0,240,12);
+ put('jet',562,-50,20,146,0,150,20);
+ put('pillar',616,0,96,164,0,288,270);
+ arc(448,137);arc(620,192);
+ floor(776,80,224);floor(1000,80,320,400,-80);arc(819,117);
+ put('post',1256,16);
+ floor(1320,0,304);
+ put('cube',1496,32,32);floor(1624,-32,40);put('plate',1624,-32,40,0,1);
+ floor(1664,0,864);
+ floor(1704,266,160,198);
+ put('press',1728,46,112,112,1,160);
+ arc(1896,28);
+ put('press',2072,46,104,144,0,206,64);
+ put('press',2312,46,112,144,0,226,60);
+ floor(2528,0,816);
+ put('post',2580,0);
+ for(let i=0;i<3;i++){put('piston',2704+184*i,196,64,140,0,212,[0,47,4][i]);arc(2790+184*i,26,3)}
+ put('post',3264,0);
+ floor(3344,0,288);
+ put('surge',3352,0,1184,196,5.85,240,112);
+ floor(3632,0,256,320,56);arc(3712,72);
+ floor(3888,56,208);put('lava',4096,0,92,320);arc(4096,98);
+ floor(4188,56,270,376,-56);floor(4458,0,470);arc(4510,34);
+ put('pole',4736,0);
+ return m
+}
 function blank(){return {name:'My course',blocks:true,deathY:-288,freeEnd:true,finish:1024,items:[makeBlock({...create('wall',-64,0),w:256,depth:80,startBlock:true})]}}
 function legacy(){ return {freeEnd:true,name:'My course',finish:4096,items:[create('ground',0,0),create('ground',4096,0)]}}
 function demo(){
@@ -225,6 +262,10 @@ function library(){
 }
 function bounds(o){
  let {x,y,w=0,h=0,t}=o;
+ if(t==='lava')return [x,y-h,x+w,y];
+ if(t==='cube')return [x,y-w,x+w,y];
+ if(t==='plate')return [x,y,x+w,y+8];
+ if(forgeTypes.includes(t))return [x,y-(t==='press'?50:t==='pillar'?48:t==='piston'?h+48:0),x+w,y+h];
  if(t==='three')return [x-8,y-8,x+48,y+8];
  if(o.nodes){const ps=outline(o),xs=ps.map(p=>p[0]),ys=ps.map(p=>p[1]);return [Math.min(...xs),Math.min(...ys),Math.max(...xs),Math.max(...ys)]}
  if(t==='pole'||t==='boss')return [x-46,y,x+46,y+(t==='boss'?127:96)];
@@ -281,6 +322,40 @@ function draw(g,o,s,icon=false){
  const box=(x,y,w,h,c)=>{g.fillStyle=c;g.fillRect(x,y,w,h)};
  const gold='#ffc64d',mint='#55e5c4',blue='#71b6ff',pink='#ff7e93',ink='#101d31',pale='#d4edff';
  function guide(ps){g.setLineDash([6/s,4/s]);line(g,ps,gold,1.8/s);g.setLineDash([]);for(const p of [ps[0],ps.at(-1)])circle(g,...p,4/s,gold)}
+ if(forgeTypes.includes(t)){
+  const tick=animate&&!icon?stamp*60:0,u=((tick+o.c)%o.b)/o.b,mid=x+w/2;
+  if(t==='lava'||t==='surge'){
+   const base=t==='lava'?y-h:y;
+   box(x,base,w,h,'#eb411669');
+   if(t==='surge'&&!icon){
+    guide([[x+o.c,y],[x+o.c,y+h]]);
+    box(x,base,tick?tick*o.a%w:12,h,'#ff5429');
+    text(g,'▶ LAVA',mid,base+h/2,gold,16/s)
+   }else{
+    box(x,base,w,h,'#bc2917');box(x,base+h-8,w,8,gold);
+    for(let i=0;i<w-14;i+=16)box(x+i,base+h*(.48+.38*Math.sin(i+tick*.04)),14,6,'#ff7218')
+   }
+  }else if(t==='plate'){
+   box(x,y,w,7,mint);if(!icon)text(g,'#'+o.a,mid,y+17,mint)
+  }else if(t==='cube'){
+   box(x,y-w,w,w,'#9bfc73');box(x+3,y-w+3,w-6,w-6,'#1c7154');text(g,'◆',mid,y-w/2,mint,w*.55)
+  }else if(t==='jet'){
+   if(!icon)guide([[mid,y],[mid,y+h]]);
+   const top=y+(tick?Math.max(0,4*u/.6*(1-u/.6)):.55)*h;
+   circle(g,mid,top,w/2,'#ff4314');circle(g,mid,top,w*.31,gold)
+  }else if(t==='press'){
+   const top=y+(tick&&!o.a?h*(Math.min(1,u/.7)-clamp((u-.8)/.085,0,1)**2):0);
+   line(g,[[mid,y+h+32],[mid,top]],pale,4);box(x,top-22,w,22,'#8596ae');
+   for(let i=0;i+14<=w;i+=16)poly(g,[[x+i,top-22],[x+i+7,top-50],[x+i+14,top-22]],pale);
+   if(!icon)text(g,o.a?'#'+o.a:'↓',mid,top-11,ink)
+  }else{
+   const top=y+h*(tick ? .5-.5*Math.cos(u*2*Math.PI):.5);
+   box(x,top-h-48,w,h+48,t==='pillar'?'#956bab':'#3c997f');
+   box(x,top-9,w,9,mint);box(x,top-h-48,w,7,gold);
+   if(!icon)guide([[mid,y],[mid,y+h]])
+  }
+  return
+ }
  if(t==='cork'){
   const path=Array.from({length:65},(_,i)=>[x+w*i/64,y+h*Math.sin(Math.PI*i/64)**2]);
   line(g,path,ink,16);line(g,path,mint,11);
@@ -417,6 +492,7 @@ function activeRoute(o){return o.routes?.[routeIndex]||o.routes?.[0]}
 function handles(o){
  if(!o||o.locked)return [];
  const {x,y,w,h,t}=o;
+ if(forgeTypes.includes(t))return [[x+w,y],...(['plate','cube'].includes(t)?[]:[[x,y+(t==='lava'?-h:h)]]),...(t==='surge'?[[x+o.c,y+h]]:[])];
  if(t==='cork')return [[x+w,y],[x+w/2,y+h]];
  if(fishJump(o))return [[x,y+(h||jumpPeak)]];
  if(spikes(t))return [[x+(w||46)/2,y],[x,y+(t==='spike'?1:-1)*(h||32)]];
@@ -436,7 +512,7 @@ function handles(o){
  return []
 }
 function layers(){return m.items.filter(o=>!$('solo').checked||layerOf(o)===activeLayer).sort((a,b)=>layerOf(a)-layerOf(b)||order(a)-order(b))}
-function order(o){return o.t==='pool'?-3:o.t==='contour'?-2:o.t==='cave'?-1:o.t==='fall'?0:o.t==='path'||o.t==='deck'?1:linear.includes(o.t)||o.t==='loop'?2:o.t==='ground'?3:4}
+function order(o){return o.t==='surge'||o.t==='lava'?-4:o.t==='pool'?-3:o.t==='contour'?-2:o.t==='cave'?-1:o.t==='fall'?0:o.t==='path'||o.t==='deck'?1:linear.includes(o.t)||o.t==='loop'?2:o.t==='ground'?3:4}
 function paint(){
  if(drag)syncTrees();
  const g=ctx,s=cam.s;
@@ -509,6 +585,7 @@ function hit(p,skipNotes=false){
   if(layerOf(o)!==activeLayer||o.locked||p.x<l-pad||p.x>r+pad||p.y<b-pad||p.y>t+pad)continue;
   if(isBlock(o)){if(contourHit(o,p)>=0||insideBlock(o,p))return o;continue}
   if(o.t==='contour'&&contourHit(o,p)<0)continue;
+  if(o.t==='surge'&&Math.min(Math.abs(p.x-o.x-o.c),Math.abs(p.y-t),Math.abs(p.y-b),Math.abs(p.x-l),Math.abs(p.x-r))>9/cam.s)continue;
   if(o.t==='pool'&&Math.min(Math.abs(p.y-t),Math.abs(p.y-b),Math.abs(p.x-l),Math.abs(p.x-r))>8/cam.s)continue;
   if(o.t==='cork'&&Math.abs(p.y-o.y-o.h*Math.sin(Math.PI*(p.x-o.x)/o.w)**2)>9+pad)continue;
   if(o.t==='path'&&!o.path.some(([x,y])=>Math.hypot(x-o.path[0][0]+o.x-p.x,y-o.path[0][1]+o.y+25-p.y)<40+pad))continue;
@@ -630,7 +707,11 @@ map.onpointermove=e=>{
   if(t==='solid'||(t==='wall'&&Math.abs(px-x)<14)){sel.w=Math.max(24,sel.w);sel.y=Math.max(y,py);sel.depth=Math.max(8,Math.abs(py-y));sel.h=0}
   else if(slant.includes(t)){sel.y=px<x?py:y;sel.h=px<x?y-py:py-y}
  }else if(drag.j>=0||drag.new&&['bot','move','lift','loop'].includes(t)){
-  if(t==='rock'){
+  if(forgeTypes.includes(t)){
+   if(drag.j===0)sel.w=clamp(px-x,8,4096);
+   if(drag.j===1)sel.h=clamp(t==='lava'?y-py:py-y,8,3200);
+   if(t==='surge')sel.c=clamp(drag.j===2?px-x:sel.c,0,sel.w-1)
+  }else if(t==='rock'){
    const base=y-thick(drag.orig);
    sel.depth=clamp(drag.j===0?py-base:y-py,1,2400);
    if(drag.j===0)sel.y=base+sel.depth
@@ -849,6 +930,25 @@ function panel(){
     if(o.routes.length===2)btn(view,'Share this exit',()=>{remember();for(const q of o.routes){q.ox=route.ox;q.oy=route.oy}changed()})
    }
   }
+  if(forgeTypes.includes(t)){
+   f('w',t==='surge'?'Chase distance':'Width',null,8,4096);
+   if(!['plate','cube'].includes(t))f('h',t==='lava'?'Depth':t==='surge'?'Height':'Rise',null,8,3200);
+   if(['pillar','piston','press','jet'].includes(t)){
+    f('b','Cycle / ticks',null,30,3600);
+    if(t!=='press'||!o.a)f('c','Phase / ticks',null,0,3600)
+   }
+   if(t==='surge'){f('a','Speed / tick',null,1,24);f('c','Trigger offset',null,0,o.w-1)}
+   if(t==='press'||t==='plate'){
+    f('a','Channel',null,t==='press'?0:1,255);
+    add(view,'p','Channel 0 cycles automatically. Use the same positive number on a press and a plate. Push a block onto the plate to lift the press.','small')
+   }
+   if(t==='cube'){
+    btn(view,'Rest on floor',()=>{remember();o.y=num(nearestLevel(o.x+o.w/2,o.y-o.w).y+o.w);changed()});
+    add(view,'p','Y is the top of the block. Make the socket a little wider than the block.','small')
+   }
+   if(t==='surge')add(view,'p','The yellow line starts the chase. Lava advances from the left edge and stops at the right edge. Select a border to edit.','small');
+   if(t==='press'||t==='pillar'||t==='piston')add(view,'p','Y is the lowest position of the top surface. Times are in ticks at 60 per second.','small')
+  }
   if(t==='ramp')f('a','Launch speed',null,1,20);
   if(!o.nodes&&['kill','cave','ramp','wall','solid','platform','move','lift','fall','rope','bridge','vine','tube','crumble'].includes(t))f('w','Width',null,4,4096);
   if(t==='crumble')f('side','Wall side',{0:'Auto · '+(crumbleSide(m,{...o,side:0})<0?'left':'right'),'-1':'Left',1:'Right'});
@@ -890,7 +990,7 @@ function panel(){
  if(!m.blocks&&m.deathY!=null)btn(lev,'Remove death line',()=>{remember();delete m.deathY;changed()});
  const camera=field(lev,m,'camera','Game camera',['Gale · Dynamic','Classic · 224','Wide · 240','Open · 272']);
  camera.value=m.camera??2;camera.setAttribute('aria-label','Game camera');camera.parentElement.className='environment';
- const env=field(lev,m,'environment','Environment',[m.island?'Angel Island · Story':'Sunbreak Coast','Angel Island · Jungle','Angel Island · Scorched','Spring Meadow']);
+ const env=field(lev,m,'environment','Environment',[m.island?'Angel Island · Story':'Sunbreak Coast','Angel Island · Jungle','Angel Island · Scorched','Spring Meadow','Marble Vale']);
  env.setAttribute('aria-label','Environment');env.parentElement.className='environment';
  const label=add(lev,'label','Level music','environment'),track=add(label,'select','');
  track.setAttribute('aria-label','Level music');
@@ -908,8 +1008,9 @@ function panel(){
  add(lev,'p','Add MP3 files to Content/Music. Tracks 13, 15, 16 and 17 play automatically during events.','small');
  const scene=add(lev,'img','','scene');
  scene.alt='Unreal scenery preview';
- scene.src='/scene'+(m.environment||(m.island?1:0))+'.png';
- scene.title='Sample from Unreal · Publish and press 6 in Play to see your layout';
+ if(api)scene.crossOrigin='anonymous';
+ scene.src=api+'/scene'+(m.environment||(m.island?1:0))+'.png';
+ scene.title='Sample from Unreal · Publish and press U in Play to see your layout';
  if(m.island)add(lev,'p','Level 2 copy · fixed events and water zones.','small');
  else if(!goal()){
   add(lev,'p',m.freeEnd?'Explore freely or place a finish pole or boss.':'Legacy finish at X '+m.finish,'small');
@@ -925,6 +1026,7 @@ function panel(){
   }catch(err){toast(err.message)}
  });
  if(localStorage.getItem('gale-studio-legacy-backup'))btn(lev,'Recover previous draft',()=>newTab(JSON.parse(localStorage.getItem('gale-studio-legacy-backup'))));
+ btn(lev,'Open Marble Vale',()=>newTab(marbleVale()),'note');
  btn(lev,'Open playground',()=>newTab(demo()),'note');
  add(n,'h3','AI notes');
  const notes=m.items.filter(o=>o.t==='note');
@@ -940,7 +1042,7 @@ async function publish(){
   compile(m);
   const r=await fetch(api+'/publish',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(series)});
   const msg=await r.text();if(!r.ok||msg!=='OK')throw Error(msg);
-  $('state').textContent='Published';toast('Published · Press 6 during Play in Unreal')
+  $('state').textContent='Published';toast('Published · Press U in Unreal or use the tab number (1–9, 0 for 10)')
  }catch(e){toast('Save failed · '+e.message)}
 }
 $('publish').onclick=publish;
@@ -1040,7 +1142,10 @@ function drawDecor(g,o){
   g.drawImage(palms[o.model],-width/2,-1.035*o.h,width,1.07*o.h);g.restore();return
  }
  const {x,y,w,h,t}=o;
- if(t==='cliff'){
+ if(t==='cliff'&&m?.environment===4&&o.layer<0){
+  g.fillStyle='#372744';g.fillRect(x-w/2,y,w,h);
+  for(let row=1;row*20<h;row++)line(g,[[x-w/2,y+20*row],[x+w/2,y+20*row]],'#281b37',1)
+ }else if(t==='cliff'){
   for(let i=-3;i<=3;i++)circle(g,x+i*w/7,y+h*.32,Math.min(w/6,h*.5),'#675950');
   poly(g,[[x-w/2,y],[x-w*.4,y+h*.68],[x-w*.14,y+h],[x+w*.25,y+h*.82],[x+w/2,y]],'#887466')
  }else{
@@ -1273,6 +1378,12 @@ function goal(){return m.items.find(q=>['boss','pole'].includes(q.t))}
   const previous=api;
   api='http://127.0.0.1:48263';
   try{await refreshMusic()}catch{api=previous;toast('Run Start-Gale-Studio.bat and refresh for music support')}
+ }
+ // Keep existing tabs on the original origin when a pre-Marble server is open.
+ if(!(await fetch(api+'/marble')).ok){
+  const companion='http://127.0.0.1:48264';
+  if(await fetch(companion+'/marble').then(r=>r.ok).catch(()=>false))api=companion;
+  else toast('Run Start-Gale-Studio.bat again for Marble tools and refresh this tab')
  }
  const published=api?await fetch(api+'/series').then(r=>r.json()).catch(()=>{
   throw Error('Run Start-Gale-Studio.bat and refresh to connect to the level series')

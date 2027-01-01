@@ -1,6 +1,6 @@
 # Gale
 
-Gale is a side-scrolling Unreal Engine game for Windows. Build a route in **Gale Studio · Level Editor**, publish it locally, then press **6** during Play to test it.
+Gale is a side-scrolling Unreal Engine game for Windows. Build a route in **Gale Studio · Level Editor**, publish it locally, then press **U** during Play to test it.
 
 [Studio](#gale-studio) · [Installation](#installation) · [Controls](#controls) · [Angel Island](#angel-island) · [Art and rendering](#art-and-rendering) · [Tests](#development-and-tests)
 
@@ -16,17 +16,17 @@ Run [Start-Gale-Studio.bat](Start-Gale-Studio.bat). It starts a local Node.js se
 2. Choose a tool and click or drag on the map. One unit is 4 cm. X increases to the right and Y increases upward. Drag the overview to navigate. Scroll to zoom, or hold Space and drag to pan.
 3. Press **V** or right-click for Select. Drag an object to move it. Yellow handles modify shape or travel. Arrow keys move the selected node or object by one unit. Alt+click through an AI note to select the object underneath. Dragging also defaults to one unit. Choose a larger Grid value for coarser moves. Shift+Arrow uses at least eight units. Ctrl+D duplicates, Delete removes, Ctrl+Z undoes and Ctrl+Y redoes.
 4. Place a **Test spawn** to try a specific section. Remove it to start at the beginning. New courses grow with your layout. They have no automatic finish. Angel Island keeps its original event positions, water zones, hollow tree and special puzzle logic.
-5. Choose **Publish all** or press **Ctrl+S**. Click the running Play viewport and press **6** to restart with the latest published layout. Press **2** to load the original Angel Island. A layout change does not require a C++ build.
+5. Choose **Publish all** or press **Ctrl+S**. Click the running Play viewport and press **U** to restart with the latest published layout. Press **Shift+2** to load the original Angel Island. A layout change does not require a C++ build.
 
 ### Palm models
 
 Select a tree on its Background or Foreground layer. Under **Properties → Palm model**, choose Gale, Fan palm, Realistic or Animated. The thumbnail is a still preview. The animated tree plays its imported clip in Unreal. Width, height, support and monkey attachment stay with the tree. Existing trees default to Gale. The base snaps to the closest surface by height. Use **Support** to choose a specific floor on stacked routes. The trunk extends into the surface, and the branch and monkey grip follow the selected model. Older published levels resolve their tree heights during loading.
 
-Open `Examples/Palm Grove.json` in a new tab to compare the three imported trees. Select **Publish all** and press **6** during Play. This example has no goal and is skipped during normal progression.
+Open `Examples/Palm Grove.json` in a new tab to compare the three imported trees. Select **Publish all** and press **U** during Play. This example has no goal and is skipped during normal progression.
 
 ### Level music
 
-Put MP3 files directly in `Content/Music`. Use **Refresh music** in the Course settings, choose **Level music** in each tab and click **Publish all**. Press **6** during Play to reload the selected level. The project stores the filename, so select it again after renaming a file. New songs do not need a number. The default is 04 for S2E1 and new levels, 05 for Peter Island and 08 for Angel Island. **No level music** leaves event music enabled.
+Put MP3 files directly in `Content/Music`. Use **Refresh music** in the Course settings, choose **Level music** in each tab and click **Publish all**. Press **U** during Play to reload the selected level. The project stores the filename, so select it again after renaming a file. New songs do not need a number. The default is 04 for S2E1 and new levels, 05 for Peter Island and 08 for Angel Island. **No level music** leaves event music enabled.
 
 Reserve one MP3 for each event prefix, for example `13. Boss Theme.mp3`.
 
@@ -41,9 +41,9 @@ Act clear ends other playback. Extra life interrupts invincibility, which takes 
 
 ### Playing a series
 
-Publish all writes the tab order to Saved/Courses/Series.txt and stores editable levels in Series.json. Play starts with the first playable tab. Press **6** to preview the tab selected at publication or **7** to restart the series. A free-ended draft without a pole or boss can be previewed and is skipped during progression.
+Publish all writes the tab order to Saved/Courses/Series.txt and stores editable levels in Series.json. Play starts with the first playable tab. Press **1–9** or **0** for tabs 1–10, including drafts. Both keyboard rows and the numeric keypad use the latest published order. Press **U** to preview the tab selected at publication or **Home** to restart the series. A free-ended draft without a pole or boss can be previewed and is skipped during progression.
 
-Once the score finishes counting, press **A** on the controller or **Enter** for the next playable tab, wrapping at the end. **X** selects another level at random. Completed tabs are excluded until every playable level has been completed. This history lasts for the current Play session. Press **7** to clear it.
+Once the score finishes counting, press **A** on the controller or **Enter** for the next playable tab, wrapping at the end. **X** selects another level at random. Completed tabs are excluded until every playable level has been completed. This history lasts for the current Play session. Press **Home** to clear it.
 
 ### Building with blocks
 
@@ -84,9 +84,25 @@ At a sharp drop on a shaped block, the runner leaves the edge with the incoming 
 
 Studio loops have a circular track with no automatic roof or support blocks. Build any surrounding platforms separately. Select an older loop and click **Configure entrances** to add editable leads. New loops start with two routes. Each route can be entered from either end. If routes overlap, an explicit entrance takes priority. Choose **Route 1** or **Route 2** and drag the **IN** and **OUT** handles to the floor ends. The lines meet the circle tangentially. The top handle changes radius. Coordinates are offsets from the bottom center. To enter vertically from below on the right, place IN one radius to the right of center and choose counterclockwise travel. Use **Share this exit** to copy the active destination to the other route. Use **Remove second route** to keep one reversible path. Enter at four or more units per tick.
 
+### Marble Vale
+
+Open [S1E3 Marble Zone](Examples/S1E3%20Marble%20Zone.json) in Gale Studio to recover the first act. Follow the upper path right, turn left under the hill and push the green block to the right from the suspended press. Drop through the opening, ride the raft and climb the presses to the exit. In Gale Studio, **Course → Open Marble Vale** creates an editable tab. Select **Marble Vale** in **Environment** to use the volcanic panorama on another course. The **Marble** tools also work with the other environments.
+
+![The lava crossing in Unreal](Atelier/scene4.png)
+
+- **Rising pillar** and **Piston** move from Y to Y + Rise. Use a pillar for a floor and a piston for an overhead obstacle. Cycle and phase are in ticks, with 60 ticks per second.
+- **Lava pool** extends downwards from its top. Place **Fire drop** at the surface and adjust Rise, Cycle and Phase independently.
+- **Spike press** has a safe platform on top and spikes underneath. Channel 0 slowly raises the platform and drops it fast. A positive channel waits for a **Pressure plate** with the same number.
+- For the example puzzle, put a 32-unit **Push block** on the floor, leave a gap 40 wide and 32 deep and place a plate on its bottom. Push from either side. The plate stays down while the block rests on it.
+- **Lava chase** starts when the runner reaches the yellow line inside its height range. Adjust Trigger offset from its left edge, Speed per tick, Height and Chase distance. Put a checkpoint before the trigger. Select the outline to edit the chase.
+
+![The pressure plate and locked spike press](Preview/MarblePuzzle.png)
+
+Rebuild the volcanic material with the same Unreal Python command as Spring Meadow, using `Tools/Marble.py` and `Tools/Marble.ush`.
+
 ### Environment
 
-Choose **Course → Environment** in the right sidebar. The thumbnail is an example of the lighting and scenery in Unreal. Choose **Spring Meadow**, **Sunbreak Coast**, **Angel Island · Jungle** or **Angel Island · Scorched** on a custom course. Spring Meadow adds a sandy bay, moving surf and cloud banks, distant ridges, gulls and 3D wildflowers. It hides the automatic coastal palms and turbines. Trees you placed remain visible. A Level 2 copy uses **Angel Island · Story** by default and changes scenery at its original fire event. A fixed jungle selection overrides that visual transition. All choices preserve the route, actors and collision. Publish and press **6** in Play to see your course.
+Choose **Course → Environment** in the right sidebar. The thumbnail is an example of the lighting and scenery in Unreal. Choose **Marble Vale**, **Spring Meadow**, **Sunbreak Coast**, **Angel Island · Jungle** or **Angel Island · Scorched** on a custom course. Spring Meadow adds a sandy bay, moving surf and cloud banks, distant ridges, gulls and 3D wildflowers. It hides the automatic coastal palms and turbines. Trees you placed remain visible. A Level 2 copy uses **Angel Island · Story** by default and changes scenery at its original fire event. A fixed jungle selection overrides that visual transition. All choices preserve the route, actors and collision. Publish and press **U** in Play to see your course.
 
 Water zones include a curved far shore, a rippling surface, shoreline plants and submerged stones. The top border remains the gameplay waterline.
 
@@ -169,8 +185,9 @@ For a Visual Studio build, right-click Gale.uproject, generate Visual Studio pro
 | Next / random after scoring | Enter / X | A / X |
 | Restart | R | Menu |
 | Pause and hide HUD | P | View |
-| Select course | 1–5 | RB cycles |
-| Reload Studio / classic course | 6 / L | — |
+| Published tab | 1–9, 0 for tab 10 | — |
+| Original course | Shift+1–5 | RB cycles |
+| Reload Studio / classic course | U / L | — |
 | Toggle lightning | F | — |
 | Toggle 75% / 100% render scale | Q | LB |
 

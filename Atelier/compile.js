@@ -1,4 +1,5 @@
 'use strict';
+const forgeTypes=['lava','jet','surge','plate','pillar','press','cube','piston'];
 // The preview and exported profile use the same vertices, including imported samples.
 function segment(o,q){
  const w=q?q.x-o.x:o.w,h=q?q.y-o.y:o.h||0,bend=o.bend||0;
@@ -217,9 +218,10 @@ function compile(m){
   }
  });
  let decks=0,parts=0;
+ let forgeCount=0;
  const limits={pool:128,cave:256,mega:31,bot:512,fall:96,tube:90,tv:1024,loop:160};
  if(m.environment){
-  if(![1,2,3].includes(m.environment))throw Error('Unknown environment');
+  if(![1,2,3,4].includes(m.environment))throw Error('Unknown environment');
   line('environment',m.environment,0)
  }
  if(m.freeEnd&&!m.island&&!goals.length)line('free');
@@ -239,6 +241,13 @@ function compile(m){
   if(t==='cork'){
    need(o,w>=128&&w<=2048&&h>=32&&h<=320,'Check corkscrew width and height');
    line(t,x,y,w,h);continue
+  }
+  if(forgeTypes.includes(t)){
+   need(o,++forgeCount<=256&&w>=8&&w<=4096&&h>=0&&h<=3200&&b>=30&&b<=3600&&c>=0,'Check mechanism size, cycle or phase');
+   if(t==='surge')need(o,a>=1&&a<=24&&c<w,'Trigger must be inside the chase');
+   if(t==='plate'||t==='press')need(o,Number.isInteger(a)&&a>=(t==='plate'?1:0)&&a<=255,'Use a whole channel number');
+   if(t==='press'&&a)need(o,m.items.some(p=>p.t==='plate'&&p.a===a),'Add a matching pressure plate');
+   line('forge',x,y,w,h,forgeTypes.indexOf(t),a,b,c);continue
   }
   if(t==='kill'){need(o,w>0&&depth>0,'Check death block dimensions');line('kill',x,y,w,depth);continue}
   if(t==='contour'){carve(o,(...row)=>{if(++strips>2048)throw Error('Too many contour segments');line(...row)});continue}

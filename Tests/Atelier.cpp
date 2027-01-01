@@ -6,6 +6,96 @@
 #include <iostream>
 int main(){
     using namespace Gale;
+    {
+        std::ifstream input("Intermediate/Checks/Marble.track");
+        std::ostringstream data;data<<input.rdbuf();
+        Course zone;
+        assert(atelier(data.str(),zone) && zone.marble());
+        Run game;game.start(zone);
+        // Replay with normal acceleration, no teleporting or immunity.
+        int nextJump=0, jumps[]={340,508,680,4010},hold=0;
+        bool pressed=false,chased=false;
+        for(int tick=0;tick<1500 && !game.won;++tick){
+            bool jump=nextJump<4 && game.grounded && game.x>=jumps[nextJump];
+            if(jump){++nextJump;hold=40;}
+            game.step({1,false,hold-->0,jump});
+            assert(!game.stun && game.lives==3);
+            for(auto& f:game.map.forge){
+                if(f.kind==ForgeKind::Plate && f.active)pressed=true;
+                if(f.kind==ForgeKind::Surge && f.active && f.pos>f.x+128)chased=true;
+            }
+        }
+        assert(pressed && chased && game.won);
+        game.restart();
+        for(auto& f:game.map.forge){
+            assert(!f.active && f.pos==f.x);
+            if(f.kind==ForgeKind::Disc && !f.setting){
+                game.x=f.x+f.w/2;game.z=f.y;game.support=f.deck;game.grounded=true;
+                double last=f.y,largestDrop=0;
+                for(int i=0;i<240;++i){
+                    game.step({});
+                    assert(game.support==f.deck && game.z==f.top && game.lives==3);
+                    largestDrop=std::max(largestDrop,last-game.z);last=game.z;
+                }
+                assert(largestDrop>8);
+                game.support=-1;game.z=f.top-46;assert(game.forgeHit(game.z+38));
+                break;
+            }
+        }
+        game.restart();
+        // Push from the right, with no switch contact. The locked press stays down.
+        game.x=1537;game.z=0;game.grounded=true;
+        for(int i=0;i<42;++i)game.step({-1});
+        for(auto& f:game.map.forge){
+            if(f.kind==ForgeKind::Cube)assert(f.pos<f.x-20);
+            if(f.kind==ForgeKind::Disc && f.setting)assert(f.top==f.y);
+            if(f.kind==ForgeKind::Jet){
+                assert(f.active && f.top>f.y);
+                game.x=f.x+f.w*.5;game.z=f.top;
+                assert(game.forgeHit(game.z+38));
+            }
+        }
+        game.restart();
+        game.x=3468;game.z=0;game.step({});
+        for(int i=0;i<50 && game.lives==3;++i)game.step({});
+        assert(game.lives==2 && game.x==zone.spawn.x);
+        for(auto& f:game.map.forge)assert(!f.active && f.pos==f.x);
+        std::cout<<"Marble Vale: full run, puzzle, press, lava chase and reset OK\n";
+    }
+    {
+        std::ifstream input("Intermediate/Checks/MZ1.track");
+        std::ostringstream data;data<<input.rdbuf();
+        Course zone;
+        assert(atelier(data.str(),zone) && zone.marble() && zone.trail.size()==62);
+        Run game;game.start(zone);
+        // R/L run to an X coordinate. Lowercase commands last a fixed number
+        // of frames. J sets jump duration for the next command.
+        std::istringstream route(
+            "R455 J42 R762 J42 R923 J42 r65 J42 R1270 J42 R1368 l23 r97 J42 R1600 J42 R1830 J42 "
+            "R2620 J42 R2870 J42 R3080 J42 R3330 J42 r138 "
+            "l154 J4 l63 J4 l63 J4 l63 J4 l102 J17 l73 r189 w100 l65 r120 L2640 "
+            "R3015 r15 l14 w286 r11 J40 r70 J5 R4035 J35 r21 l14 w180 r96 "
+            "J38 w149 J35 l64 J38 l33 w80 r51 l5 w10 J40 w93 r17 J7 R4252 J20 r63 "
+            "J32 r57 J40 R4689 J40 r102 J40 R5185 J40 r265");
+        char cmd;
+        int n,hold=0;
+        bool plate=false;
+        while(!game.won && route>>cmd>>n){
+            if(cmd=='J'){hold=n;continue;}
+            int dir=cmd=='w'?0:cmd=='L'||cmd=='l'?-1:1;
+            bool target=cmd=='R'||cmd=='L';
+            for(int i=0;i<(target?800:n) && !game.won;++i){
+                game.step({dir,false,hold>0,hold>0 && i==0});
+                if(hold>0)--hold;
+                assert(game.lives==3 && !game.stun);
+                for(const auto& f:game.map.forge)
+                    if(f.kind==ForgeKind::Plate && f.active)plate=true;
+                if(target && dir*(game.x-n)>=0)break;
+            }
+        }
+        assert(plate && game.respawn==2688 && game.won);
+        std::cout<<"S1E3 Marble Zone: complete Act 1 replay OK\n";
+    }
     Series series;
     assert(series.read("b\na_1 play\nb_1 play\nc_1 draft\nd_1 play\n"));
     assert(series.index(series.selected)==1 && series.next(false,0)==0);
@@ -204,6 +294,7 @@ int main(){
         for(int tick=0;tick<220 && r.x<825;++tick){
             double feet=r.z;r.step({1});assert(std::abs(r.z-feet)<18);
         }
+        if(speed==0){assert(r.x<824 && r.z<200);continue;}
         assert(r.x>=825);
         if(speed>7)assert(!r.grounded && r.z>200 && r.vz>6);
         else assert(r.grounded && r.z==200);
@@ -223,6 +314,23 @@ int main(){
         for(int tick=0;tick<30;++tick){
             r.step({0,false,true,tick==0});assert(r.z<=-220);
         }
+    }
+    std::ifstream banks("Intermediate/Checks/Banks.track");
+    std::ostringstream bankData;bankData<<banks.rdbuf();
+    assert(atelier(bankData.str(),copy));
+    for(int dir:{1,-1})for(int shape:{0,1})for(double speed:{1.,6.,8.5,12.}){
+        double start=(dir==1?100:600)+shape*800;
+        r.start(copy);r.x=start;r.z=0;r.step({});
+        r.vx=dir*speed;r.rolling=speed>6;
+        bool returned=false;
+        double peak=0;
+        for(int tick=0;tick<200 && (r.x-start)*dir<125;++tick){
+            r.step({dir});
+            peak=std::max(peak,r.z);
+            if(r.vx*dir<-.25) {returned=true;break;}
+        }
+        if(speed==1)assert(returned && peak<176);
+        else assert(!returned && peak>=175 && (r.x-start)*dir>=125);
     }
     std::ifstream spiral("Intermediate/Checks/Spiral.track");
     std::ostringstream twist;twist<<spiral.rdbuf();

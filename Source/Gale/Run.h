@@ -28,11 +28,13 @@ struct Run
         restart();
     }
 
+#include "MarbleRun.inl"
     void restart()
     {
         Course saved=std::move(map);
         *this=Run{};
         map=std::move(saved);
+        resetForge();
         z=map.ground(0);
         if(map.testStart)
         {
@@ -82,6 +84,7 @@ struct Run
             pitCleared=false;chase=map.jungle && respawn>map.runway()?1800:0;raidTime=raidHits=raidDelay=0;
             x=respawn || map.testStart ? respawn : checkpoint ? map.beacon : 0;
             std::fill(taken.begin(),taken.end(),0);
+            resetForge();
             std::fill(trigger.begin(),trigger.end(),-1);
             std::fill(bump.begin(),bump.end(),-1);
             arenaTime=hitDelay=defeat=shoes=0;bossX=96;
@@ -337,6 +340,7 @@ struct Run
         if(stun) { --stun; in={}; }
         bool wet=submerged();
         const double fromX=x,fromZ=z;
+        stepForge(in);
         move(in);
         bool fatal=z<=map.deathY;
         for(auto box:map.hazards){

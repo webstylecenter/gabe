@@ -482,7 +482,8 @@ void solidContacts(double old,double before,bool walk)
             continue;
         }
         if(d.bank() && old>=d.left && old<=d.right && before>=d.height(old,0,0)-1) continue;
-        slab(d.left,d.right,h,d.underside(h),d.type==12 ? h-d.height(x,ticks-1,0) : 0,0);
+        if(d.type>=MarblePillar && int(i)==support)continue;
+        slab(d.left,d.right,h,d.underside(h),d.type>=MarblePillar ? d.deltaZ : d.type==12 ? h-d.height(x,ticks-1,0) : 0,0);
     }
     for(auto bumper:map.bumpers)
         if(old<=bumper.x-8 && x>bumper.x-8 && z<bumper.z+29 && z+head>bumper.z)
@@ -710,7 +711,16 @@ void hillStep(Input in)
             double slope=std::sin(tilt);
             // The inter-act ramps join different vertical map origins.
             if(map.climbing(x)) slope=0;
-            if((map.jungle || map.workshop) && !rolling && slope*in.direction>0 && std::abs(vx)<3)
+            // On steep block faces gravity must be able to overcome drive.
+            // Keep normal walking assistance on gentle grades. Once grip is
+            // lost, allow a downhill roll before accepting uphill drive again.
+            const bool steepBlock=support>=0 && map.decks[support].block() && std::abs(slope)>.65;
+            if(steepBlock && slope*vx>=0 && std::abs(vx)<1.25){
+                bankSlip=24;
+                in.direction=0;
+                rolling=true;
+            }
+            if(!steepBlock && (map.jungle || map.workshop) && !rolling && slope*in.direction>0 && std::abs(vx)<3)
                 slope=std::clamp(slope,-.25,.25);
             skid=(!rolling && vx*in.direction<-4);
             vx-=slope*(rolling && !returnRoll ? (vx*slope<0 ? .3125 : .078125) : .125);
@@ -1048,10 +1058,12 @@ void hillStep(Input in)
     {
         auto d=map.decks[i];
         double at=x-d.shift(ticks);
-        if(fallTime(i,x)>=0 || at<d.left-4 || at>d.right+4) continue;
+        const double overhang=d.type==Weight?9.:4.;
+        if(fallTime(i,x)>=0 || at<d.left-overhang || at>d.right+overhang) continue;
         double h=deckTop(i,x);
         if(d.type==LogStream && d.phase(ticks,480)==0)continue;
         double previous=d.height(old-d.shift(ticks-1),ticks-1,sag[i]);
+        if(d.type>=MarblePillar)previous-=d.deltaZ;
         if(d.type==5) previous-=std::clamp(age(i)-1,0,8);
         if((d.block() || (d.type==0 && d.radius>0)) && (at<d.left || at>d.right)) continue;
         bool seam=d.terrain() && support>=0 && map.decks[support].terrain() && std::abs(previous-before)<10;
@@ -1238,6 +1250,7 @@ void encounters(Point p)
     if(chuteIndex<0 && !shield)
     {
         double head=z+(rolling || attack ? 31 : 40);
+        if(forgeHit(head)){damage();return;}
         for(auto s:map.spikes)
             if(std::abs(s.x-x)<s.width/2 && head>s.z-s.height/2 && z<s.z+s.height/2) {damage();return;}
         for(auto s:map.ceilingSpikes)

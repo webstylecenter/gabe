@@ -81,7 +81,7 @@ void Lagoon(Gale::Art::Mesh& m,double x,double y,int index)
 void AGaleMode::BuildHill()
 {
     using namespace Gale::Art;
-    RunnerParts.Reset(); Planks.Reset(); Features.Reset(); Pool=nullptr; SpringHeads.Reset(); StudioPole=nullptr; FinishBoard=nullptr; FinishSmile=nullptr; CheckLights.Reset(); StudioBoss=nullptr; Props.Reset(); Bullets.Reset(); Nuts.Reset(); Boss.Reset();
+    ForgeParts.Reset(); Magma=nullptr; RunnerParts.Reset(); Planks.Reset(); Features.Reset(); Pool=nullptr; SpringHeads.Reset(); StudioPole=nullptr; FinishBoard=nullptr; FinishSmile=nullptr; CheckLights.Reset(); StudioBoss=nullptr; Props.Reset(); Bullets.Reset(); Nuts.Reset(); Boss.Reset();
     Lantern=nullptr; LampCore=nullptr;
     TArray<uint8> Bytes;
     if(FFileHelper::LoadFileToArray(Bytes,*(FPaths::ProjectContentDir()/TEXT("Courses/Runner.bin"))))
@@ -120,6 +120,7 @@ void AGaleMode::BuildHill()
     // The monitors hidden in the map's foliage use real palm leaves in
     // front of the screen. Keep the trunk behind the gameplay plane.
     Mesh Static,bedrock;
+#include "MarbleScene.inl"
     if(c.workshop)
     {
 #include "StudioScenery.inl"
@@ -288,6 +289,8 @@ void AGaleMode::BuildHill()
             Vec l=p-up*d.radius,r=q-up*d.cycleTicks;
             Vec a=p-up*std::min(d.radius,5.),b=q-up*std::min(d.cycleTicks,5.);
             Paint cap=d.type==31?Paint{0x5ecbcc}:d.type==32?jade:leaf;
+            if(c.vaultAt((d.left+d.right)*.5,(d.a+d.b)*.5))
+                cap=d.type==31?Paint{0x629662}:Paint{0x997bb2};
             Static.quad(p,q,q+back,p+back,cap);
             Static.quad(p+back,q+back,r+back,l+back,bark);
             Static.quad(l+back,r+back,r,l,bark);
@@ -372,7 +375,10 @@ void AGaleMode::BuildHill()
         for(int j=0;j<count;++j)
         {
             Mesh plank;
-            if(d.pier())
+            if(d.type>=Gale::MarblePillar){
+#include "MarblePlank.inl"
+            }
+            else if(d.pier())
             {
                 double w=d.right-d.left;
                 plank.box({0,0,-114},{w,72,220},Paint{0x603826});
@@ -640,7 +646,14 @@ void AGaleMode::BuildHill()
     for(auto s:c.spikes)spikeBed(s,s.z-s.height/2,1);
     Model(Static);
     auto* rock=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/CoastArt/M_cliff_side.M_cliff_side"));
-    if(!bedrock.indices.empty()) Model(bedrock,false,rock);
+    if(c.marble() && Magma){
+        bedrock.mapped=true;
+        for(auto& v:bedrock.vertices){
+            v.u=std::abs(v.n.x)>.8?v.p.y:v.p.x;
+            v.v=v.p.z;v.paint.glow=2;
+        }
+    }
+    if(!bedrock.indices.empty()) Model(bedrock,false,c.marble() && Magma?Magma.Get():rock);
     // Act 1: the two offset shelves share a rock spine. Keep it behind
     // the playable plane and leave both crumbling ends unsupported.
     if(!c.jungle && !c.workshop)
@@ -988,6 +1001,24 @@ void AGaleMode::PresentHill(FVector Feet,double Pitch,double Time,bool Show)
         Lantern->SetRelativeLocation(Feet+HillPos(23*Run.facing,Run.rolling?21:42,32));
     }
     LampCore->SetRelativeLocation(Lantern->GetRelativeLocation());
+    if(Magma)Magma->SetScalarParameterValue(TEXT("Clock"),float(Time));
+    for(int32 n=0;n<ForgeParts.Num();++n){
+        auto* piece=ForgeParts[n].Get();
+        if(!piece)continue;
+        auto& f=c.forge[n];
+        using K=Gale::ForgeKind;
+        if(f.kind==K::Surge){
+            piece->SetVisibility(f.active);
+            piece->SetRelativeScale3D(FVector(std::max(.001,(f.pos-f.x)/f.w),1,1));
+            piece->SetRelativeLocation(HillPos(f.x,f.y+f.h));
+        }else if(f.kind==K::Disc){
+            piece->SetRelativeScale3D(FVector(1,1,(f.y+f.h+32-f.top)/(f.h+32)));
+            piece->SetRelativeLocation(HillPos(f.x+f.w*.5,f.y+f.h+32));
+        }else{
+            piece->SetVisibility(f.kind!=K::Jet || f.active);
+            piece->SetRelativeLocation(HillPos(f.x,f.top-(f.kind==K::Plate && f.active?5:0)));
+        }
+    }
     int k=0;
     for(size_t i=0;i<c.decks.size();++i)
     {
@@ -1000,6 +1031,8 @@ void AGaleMode::PresentHill(FVector Feet,double Pitch,double Time,bool Show)
             double px=at+d.shift(Run.ticks),pz=Run.deckTop(i,px);
             // Match the interpolation used for the player's feet.
             double frame=std::clamp(Time*60.,double(Run.ticks)-1.,double(Run.ticks));
+            if(d.type>=MarblePillar)
+                pz-=d.deltaZ*(Run.ticks-frame);
             if(d.type==2 || d.type==3 || d.type==6 || d.type==12)
             {
                 px=at+d.shift(frame);

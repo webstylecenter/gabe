@@ -108,8 +108,14 @@ inline bool atelier(const std::string& data,Course& result)
             if(w<128 || w>2048 || h<32 || h>320 || m.corks.size()>=96)return false;
             m.corks.push_back({x,y,w,h});
         }
+        else if(tag=="forge"){
+            if(a<0 || a>7 || int(a)!=a || w<8 || w>4096 || h<0 || c<30 || c>3600 || d<0 ||
+               m.forge.size()>=256 || (a==2 && (b<1 || b>24 || d>=w)) ||
+               ((a==3 || a==5) && (b<0 || b>255 || int(b)!=b)))return false;
+            m.forge.push_back({ForgeKind(int(a)),x,y,w,h,b,c,d});
+        }
         else if(tag=="environment"){
-            if(x!=1 && x!=2 && x!=3)return false;
+            if(x!=1 && x!=2 && x!=3 && x!=4)return false;
             m.environment=int(x);
         }
         else if(tag=="free")m.goalMode=1;
@@ -220,19 +226,68 @@ inline bool atelier(const std::string& data,Course& result)
     }
     if(tag!="end" || m.profile.size()<2 || m.decks.size()>12000 || parts>3000 || m.guards.size()>512 ||
        m.loops.size()>160 || m.falls.size()>96 || m.passages.size()>96 || m.boxes.size()>1024) return false;
-    // Continue an almost vertical arc tangent up its final riser. Keep the
-    // underside fixed and use the same subpixel strip for mesh and physics.
-    for(size_t i=1;i<m.decks.size();++i){
-        auto& l=m.decks[i-1];auto& r=m.decks[i];
-        if(!l.block() || l.type!=r.type || std::abs(l.right-r.left)>.0001 ||
-           std::abs(l.baseAt(l.right)-r.baseAt(r.left))>.001)continue;
-        double rise=r.a-l.b;
-        if(rise>0 && rise<=96 && l.right-l.left<.2 && l.b-l.a>1){
-            l.b=r.a;l.cycleTicks+=rise;
-        }else if(rise<0 && rise>=-96 && r.right-r.left<.2 && r.a-r.b>1){
-            r.a=l.b;r.radius-=rise;
+    // A vertical edge has no width in the exported strip mesh. Join it
+    // only where a steep uphill tangent meets a shelf of the same block.
+    // Preserve the underside, including ceilings above other routes.
+    std::vector<Deck> faces;
+    std::vector<bool> folded(m.decks.size());
+    for(int dir:{1,-1})for(int i=0;i<int(m.decks.size());++i){
+        auto& ramp=m.decks[i];
+        double width=ramp.right-ramp.left;
+        if(!ramp.block() || (ramp.b-ramp.a)*dir<2*width)continue;
+        double edge=dir>0?ramp.right:ramp.left;
+        double foot=dir>0?ramp.b:ramp.a;
+        for(int j=i+dir;j>=0 && j<int(m.decks.size());j+=dir){
+            const auto& shelf=m.decks[j];
+            if(shelf.type!=ramp.type)break;
+            double nearX=dir>0?shelf.left:shelf.right;
+            double top=dir>0?shelf.a:shelf.b;
+            // A slightly overhanging node produces alternating floor and
+            // cap strips. Only collapse a fold smaller than one editor unit.
+            if(std::abs(nearX-edge)>.001){
+                if(std::abs(nearX-edge)<1 && shelf.right-shelf.left<1 && top>foot)continue;
+                break;
+            }
+            if(top<=foot+.001 || std::abs(ramp.baseAt(edge)-shelf.baseAt(edge))>.001)break;
+            // Follow the shelf back to its thin tip. A real ceiling or
+            // wider overhang must continue to block upward travel.
+            std::vector<int> cap;
+            double cursor=edge,ceiling=top;
+            for(int k=j-dir;k>=0 && k<int(m.decks.size());k-=dir){
+                const auto& d=m.decks[k];
+                if(d.type!=ramp.type || std::abs((dir>0?d.right:d.left)-edge)>1)break;
+                if(std::abs((dir>0?d.right:d.left)-cursor)>.001 ||
+                   std::abs((dir>0?d.b:d.a)-ceiling)>.001)continue;
+                cursor=dir>0?d.left:d.right;
+                if(std::abs(cursor-edge)>1)break;
+                ceiling=dir>0?d.a:d.b;
+                cap.push_back(k);
+                if(std::abs(ceiling-d.baseAt(cursor))<.001){
+                    for(int n:cap)folded[n]=true;
+                    break;
+                }
+            }
+            // Reserve a fraction of a unit for vertical travel, so a long
+            // final segment retains its original slope and running length.
+            if(width>.25){
+                double split=edge-dir*.125;
+                double z=ramp.height(split,0,0),depth=z-ramp.baseAt(split);
+                faces.push_back(ramp);
+                auto& face=faces.back();
+                if(dir>0){
+                    ramp.right=face.left=split;ramp.b=face.a=z;ramp.cycleTicks=face.radius=depth;
+                    face.b=top;face.cycleTicks+=top-foot;
+                }else{
+                    ramp.left=face.right=split;ramp.a=face.b=z;ramp.radius=face.cycleTicks=depth;
+                    face.a=top;face.radius+=top-foot;
+                }
+            }else if(dir>0){ramp.b=top;ramp.cycleTicks+=top-foot;}
+            else {ramp.a=top;ramp.radius+=top-foot;}
+            break;
         }
     }
+    for(int i=int(folded.size())-1;i>=0;--i)if(folded[i])m.decks.erase(m.decks.begin()+i);
+    m.decks.insert(m.decks.end(),faces.begin(),faces.end());
     auto order=[](Point a,Point b){return a.x<b.x;};
     std::stable_sort(m.profile.begin(),m.profile.end(),order);
     if(m.profile.front().x==m.profile.back().x)return false;
@@ -258,6 +313,13 @@ inline bool atelier(const std::string& data,Course& result)
                 (dir>0?f.exitRight:f.exitLeft)=tau*.25;
             }
         }
+    }
+    // Append after strip merging, so each device keeps its deck index.
+    for(auto& f:m.forge){
+        if(f.kind<ForgeKind::Column)continue;
+        f.deck=int(m.decks.size());
+        double depth=f.kind==ForgeKind::Cube?f.w:f.kind==ForgeKind::Disc?22.:f.h+48.;
+        m.decks.push_back({f.x,f.x+f.w,f.y,f.y,MarblePillar+int(f.kind)-4,depth});
     }
     plantTrees(m);
     result=std::move(m);

@@ -500,7 +500,7 @@ void AGaleMode::DressCoast(const Gale::Art::Garden& Vista)
     auto& Course=Run.map;
     for(const auto& Prop:Course.decorations)
     {
-        if(Prop.kind==2) continue;
+        if(Prop.kind==2 || (Course.marble() && Prop.kind==0 && Prop.layer<0)) continue;
         double Depth=Prop.layer>0?86.:-104.;
         if(Prop.kind==1)
         {
@@ -739,6 +739,7 @@ void AGaleMode::BuildCoast()
         if(Course.meadow()){
             for(const auto& bank:Course.decks){
                 if(!bank.block() || bank.type==31 || std::abs(bank.b-bank.a)>bank.right-bank.left)continue;
+                if(Course.vaultAt((bank.left+bank.right)*.5,(bank.a+bank.b)*.5))continue;
                 double slope=(bank.b-bank.a)/(bank.right-bank.left);
                 for(double at=std::ceil(bank.left/4)*4;at+2<bank.right;at+=4)
                     Track.springVerge({at,-29,bank.height(at,0,0)},slope);
@@ -1060,16 +1061,23 @@ void AGaleMode::Tick(float Seconds)
     if(!PC || !Camera) return;
     auto Held=[PC](FKey Key){return PC->IsInputKeyDown(Key);};
     auto Tap=[PC](FKey Key){return PC->WasInputKeyJustPressed(Key);};
-    if(Tap(EKeys::Seven) && ReadSeries()){
+    if(Tap(EKeys::Home) && ReadSeries()){
         Series.current.clear();Series.completed.clear();
         LoadTrack(6,Series.next(false,0));return;
     }
-    if(Tap(EKeys::Six)) {LoadTrack(6);return;}
-    if(Tap(EKeys::Five)) {LoadTrack(5);return;}
-    if(Tap(EKeys::One)) {LoadTrack(0);return;}
-    if(Tap(EKeys::Two)) {LoadTrack(1);return;}
-    if(Tap(EKeys::Three)) {LoadTrack(2);return;}
-    if(Tap(EKeys::Four)) {LoadTrack(3);return;}
+    if(Tap(EKeys::U)) {LoadTrack(6);return;}
+    static const FKey Numbers[]={EKeys::One,EKeys::Two,EKeys::Three,EKeys::Four,EKeys::Five,
+        EKeys::Six,EKeys::Seven,EKeys::Eight,EKeys::Nine,EKeys::Zero};
+    static const FKey Pad[]={EKeys::NumPadOne,EKeys::NumPadTwo,EKeys::NumPadThree,EKeys::NumPadFour,EKeys::NumPadFive,
+        EKeys::NumPadSix,EKeys::NumPadSeven,EKeys::NumPadEight,EKeys::NumPadNine,EKeys::NumPadZero};
+    for(int32 I=0;I<10;++I){
+        if(!Tap(Numbers[I]) && !Tap(Pad[I]))continue;
+        if(I<5 && (Held(EKeys::LeftShift) || Held(EKeys::RightShift))) LoadTrack(I==4?5:I);
+        else if(!ReadSeries()) Notice(TEXT("Studio: publish the level tabs first"));
+        else if(I>=int32(Series.levels.size())) Notice(FString::Printf(TEXT("Studio: tab %d is not published"),I+1));
+        else LoadTrack(6,I);
+        return;
+    }
     if(Tap(EKeys::L)) {LoadTrack(4);return;}
     if(Tap(EKeys::F))
     {
@@ -1499,7 +1507,7 @@ void AGaleHUD::DrawHUD()
             DrawRect(Amber,W*(.15f+.7f*float(seam/Race.map.finish))-2*S,H-34*S,4*S,17*S);
         if(Race.map.workshop){
             rect(Mid-72,22,144,30,Panel);
-            Label(FString::Printf(TEXT("LEVEL %d   /   6 RELOAD"),FMath::Max(1,Mode->LevelNumber())),Mid,28,.94f,Amber,true);
+            Label(FString::Printf(TEXT("LEVEL %d   /   U STUDIO"),FMath::Max(1,Mode->LevelNumber())),Mid,28,.94f,Amber,true);
         }
         else if(Race.map.jungle) Label(Race.x>=Race.map.second ? TEXT("ACT 2 / 2") : TEXT("ACT 1 / 2"),Mid,36,.94f,Amber,true);
         else Label(FString::Printf(TEXT("ACT %d / 3"),Race.x>=Race.map.second?3:Race.x>=Race.map.beacon?2:1),Mid,36,.94f,Amber,true);

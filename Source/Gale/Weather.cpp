@@ -170,7 +170,7 @@ void AGaleMode::ConfigureWeather()
     MeadowBackdrop=nullptr;
     MeadowLand=nullptr;
     if(Run.map.meadow()){
-        if(auto* material=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/CoastArt/M_SpringMeadow.M_SpringMeadow"))){
+        if(auto* material=LoadObject<UMaterialInterface>(nullptr,Run.map.marble()?TEXT("/Game/CoastArt/M_Marble.M_Marble"):TEXT("/Game/CoastArt/M_SpringMeadow.M_SpringMeadow"))){
             MeadowSky=UMaterialInstanceDynamic::Create(material,this);
             Mesh vista;
             vista.mapped=true;
@@ -187,6 +187,7 @@ void AGaleMode::ConfigureWeather()
             Mist->SetFogDensity(.008f);
             Mist->SetSecondFogDensity(0);
             Mist->SetStartDistance(70000);
+            if(!Run.map.marble()){
             auto bay=BuildBay(Run.map.finish);
             MeadowLand=Model(bay,false,MeadowSky);
             PlantBay(bay,Run.map.finish,[&](const Mesh& patch){
@@ -197,6 +198,7 @@ void AGaleMode::ConfigureWeather()
             });
             MeadowLand->SetCastShadow(false);
             MeadowLand->SetVisibleInRayTracing(false);
+            }
             Sun->SetLightColor(FLinearColor(1,.955f,.84f));
             Fill->SetIntensity(1.16f);
         }
@@ -249,7 +251,7 @@ void AGaleMode::UpdateWeather(double Time,const FVector& View)
         MeadowSky->SetScalarParameterValue(TEXT("Clock"),float(Time));
         MeadowSky->SetScalarParameterValue(TEXT("MoveX"),float(View.X/4.));
         double rise=std::clamp((View.Z/4.-76.)*.15,-32.,42.);
-        MeadowLand->SetRelativeLocation(FVector(0,0,View.Z-4*rise));
+        if(MeadowLand)MeadowLand->SetRelativeLocation(FVector(0,0,View.Z-4*rise));
     }
     if(Run.map.forest())
     {

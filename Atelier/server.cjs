@@ -5,7 +5,7 @@ let companion=process.argv.includes('--companion')||process.argv.includes('--api
 let port=process.argv.includes('--api')?48264:companion?48262:48261,host='127.0.0.1:'+port;
 const origin='http://127.0.0.1:48261';
 const types={'':'text/html','style.css':'text/css','app.js':'text/javascript','compile.js':'text/javascript','sprites.json':'application/json','island.json':'application/json'};
-for(let i=0;i<4;i++)types['scene'+i+'.png']='image/png';
+for(let i=0;i<5;i++)types['scene'+i+'.png']='image/png';
 const server=http.createServer(async(req,res)=>{
  res.setHeader('Cache-Control','no-store');
  const file=req.url.slice(1);
@@ -23,6 +23,7 @@ const server=http.createServer(async(req,res)=>{
    res.setHeader('Content-Type',types[file]==='image/png'?types[file]:types[file]+'; charset=utf-8');
    return res.end(fs.readFileSync(path.join(__dirname,file||'index.html')));
   }
+  if(req.method==='GET'&&file==='marble')return res.end('1');
   if(req.method==='GET'&&file==='palms'){
    res.setHeader('Content-Type','application/json');
    return res.end(JSON.stringify([1,2,3].map(id=>'data:image/png;base64,'+
@@ -54,7 +55,7 @@ const server=http.createServer(async(req,res)=>{
 server.on('error',async e=>{
  if(e.code!=='EADDRINUSE')throw e;
  // An older Studio window may still be serving the static editor.
- if(!companion && (await fetch(origin+'/palms')).status===404){
+ if(!companion && (await fetch(origin+'/marble')).status===404){
   companion=true;port=48264;host='127.0.0.1:'+port;
   server.listen(port,'127.0.0.1');
   return;

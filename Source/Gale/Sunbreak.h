@@ -33,13 +33,13 @@ struct Loop {
 enum class Kind { Crab, Wasp, Fish, Crawler, Ambush, Missile, Electric, Bloom, Monkey };
 struct Foe { Kind kind; double z; int direction=-1, motion=0; double range=0,speed=1,jumpHeight=264.84375;bool hanging=false; };
 enum IslandDeck { Lift=16, LogStream, StepRock, DiveRock, RollFloor, RopeBridge,
-    FloodGate, FlipStep, MistStone, Ceiling, DashGate, PitStone, FragileLip, Shuttle };
+    FloodGate, FlipStep, MistStone, Ceiling, DashGate, PitStone, FragileLip, Shuttle, MarblePillar=33, Press, Weight, Portcullis };
 struct Deck
 {
     double left,right,a,b;
     int type; // 0 terrain, 1 bridge, 2 lift, 3 shuttle, 4 stone, 5 drop,
               // 6 pendulum, 7 collapsing lip, 8 spike drum, 9 wall, 10 rock, 11 pass-through turf
-    double radius=0,cycleTicks=240,bend=0; // Pendulum length, or initial drum phase
+    double radius=0,cycleTicks=240,bend=0,deltaZ=0; // Pendulum length, or initial drum phase
     int phase(int tick,int period) const {return ((tick-int(radius))%period+period)%period;}
     double flip(int tick) const {return std::clamp((30.-std::abs(phase(tick,120)-60))/10.,0.,1.);}
     bool present(int tick) const
@@ -57,7 +57,7 @@ struct Deck
     bool terrain() const { return block() || type==0 || type==11 || bank(); }
     // 12 is a piston extending underground, 13 is a fixed stone pier.
     bool pier() const { return type==12 || type==13; }
-    bool solid() const { return type==30 || type==32 || type==Ceiling || type==FloodGate || type==DashGate || type==StepRock || type==DiveRock || type==PitStone || type==0 || bank() || (type>=8 && type<=10) || pier(); }
+    bool solid() const { return type>=MarblePillar || type==30 || type==32 || type==Ceiling || type==FloodGate || type==DashGate || type==StepRock || type==DiveRock || type==PitStone || type==0 || bank() || (type>=8 && type<=10) || pier(); }
     int pieces() const { return type==1 || type==7 || type==RopeBridge || type==FragileLip ? int((right-left)/16) : type==9 ? int((right-left)/4) : 1; }
     double oscillation(double tick) const
     {
@@ -75,6 +75,7 @@ struct Deck
         return type==3 ? oscillation(tick) : 0.;
     }
     double depth() const {
+        if(type>=MarblePillar)return radius;
         if(type==Ceiling || type==StepRock || type==DiveRock || type==FloodGate || type==DashGate || type==PitStone) return radius;
         return (type==0 || bank()) && radius>0 ? radius : pier() ? 224 : type==9 ? 64 : type==0 || type>=7 ? 32 : type==1 ? 16 : 21; }
     double underside(double top) const { return (bank()?a:top)-depth(); }
@@ -116,12 +117,21 @@ struct Fall
 };
 
 // Same file reader in the game and the headless tests. Only commit a valid course.
+enum class ForgeKind { Lava, Jet, Surge, Plate, Column, Disc, Cube, Gate };
+struct Forge {
+    ForgeKind kind;
+    double x,y,w,h,setting,period,offset;
+    int deck=-1;
+    double pos=0,top=0,speed=0,previous=0;
+    bool active=false;
+};
 struct Course
 {
     std::string name;
     double finish=0, beacon=0;
     std::vector<Point> profile, trail;
     std::vector<Shelf> shelves;
+    std::vector<Forge> forge;
     std::vector<Loop> loops;
     std::vector<Point> launches;
     struct Kicker { double x,z,power; };
@@ -146,7 +156,8 @@ struct Course
         double topAt(double at)const{return z+.5*height*(1-std::cos(phaseAt(at)));}
     };
     std::vector<Cork> corks;
-    bool meadow() const {return environment==3;}
+    bool marble() const {return environment==4;}
+    bool meadow() const {return environment==3 || marble();}
     bool forest() const {return !meadow() && (jungle || environment!=0);}
     bool scorched(double at) const {return environment==2 || (!environment && jungle && at>=beacon);}
     Point spawn;
@@ -233,6 +244,11 @@ struct Course
     double padAngle(size_t i) const {return i<padAngles.size()?padAngles[i]:0;}
     std::vector<Cavern> caves;
     std::vector<Decoration> decorations;
+    bool vaultAt(double at,double z) const {
+        if(marble())for(const auto& d:decorations)
+            if(!d.kind && d.layer<0 && std::abs(d.x-at)<=d.width*.5 && z>=d.z && z<=d.z+d.height)return true;
+        return false;
+    }
     bool carved(double at) const {
         for(auto& cave:caves) if(cave.spans(at))return true;
         return false;
