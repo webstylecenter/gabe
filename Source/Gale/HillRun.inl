@@ -42,7 +42,7 @@ bool underground() const
 }
 // US BOSS1. Coordinates are relative to the capsule so the three acts
 // can share one world origin. Positive vertical speed points up in Gale.
-int defeat=0,invincible=0,shoes=0;
+int defeat=0,invincible=0,shoes=0,pickupTicks=0;
 bool barrier=false;
 double bossX=96;
 #include "IslandDevices.inl"
@@ -92,11 +92,22 @@ bool touches(Point target,double w,double h) const
     auto p=center(radius);
     return std::abs(target.x-p.x)<w+8 && std::abs(target.z-p.z)<h+radius-3;
 }
+bool wormSpikes(size_t i) const
+{
+    const auto& e=patrols[i];
+    return touches({e.x,e.z+8},7,11) || touches({e.x-16*e.direction,e.z+e.tailOffset+8},7,11);
+}
 bool hitsFoe(size_t i) const
 {
     Point p=guard(i);
     switch(map.foes[i].kind)
     {
+        case Kind::Bat:return touches(p,10,11);
+        case Kind::Caterpillar:{
+            const auto& e=patrols[i];
+            return wormSpikes(i) || touches({p.x+16*e.direction,p.z+e.headOffset},9,10)
+                || touches(p,8,9) || touches({p.x-16*e.direction,p.z+e.tailOffset},8,9);
+        }
         case Kind::Wasp:return touches(p,24,12);
         case Kind::Fish:return touches(p,12,16);
         case Kind::Crab:return touches(p,16,16);
@@ -163,6 +174,7 @@ struct Patrol
     bool active=false;
     double dropSpeed=0;
     bool cruising=false;
+    double headOffset=0,tailOffset=0,targetZ=0;
     double reveal() const { return std::clamp(steps/24.,0.,1.); }
 };
 std::vector<Patrol> patrols;
@@ -176,6 +188,65 @@ void patrol()
         auto home=map.guards[i];
         auto spec=map.foes[i];
         Kind kind=spec.kind;
+        if(kind==Kind::Bat)
+        {
+            e.active=true;
+            const double speed=std::max(.5,spec.speed);
+            if(!e.steps){
+                if(e.rest){--e.rest;continue;}
+                if((ticks+i)%8==0 && std::abs(x-home)<128 && z+16<e.z && z+16>e.z-128){
+                    e.steps=1;e.targetZ=std::min(e.z,z+32);e.direction=x<home?-1:1;
+                }
+            }else if(e.steps==1){
+                e.dropSpeed=std::min(e.dropSpeed+.094,4.);
+                e.z=std::max(e.z-e.dropSpeed,e.targetZ);
+                if(e.z<=e.targetZ){e.steps=2;e.direction=x<e.x?-1:1;}
+            }else if(e.steps==2){
+                e.x+=e.direction*speed*1.6;
+                if(std::abs(x-e.x)>128 || std::abs(home-e.x)>158)e.steps=3;
+            }else{
+                e.z=std::min(spec.z,e.z+2.);
+                e.direction=e.x<home?1:-1;
+                e.x+=std::clamp(home-e.x,-2.,2.);
+                if(e.z==spec.z && e.x==home){e.steps=0;e.rest=60;e.dropSpeed=0;}
+            }
+            continue;
+        }
+        if(kind==Kind::Caterpillar)
+        {
+            auto surface=[&](double pos,double ref){
+                double best=map.blocks?-1e8:map.ground(pos);
+                for(size_t j=0;j<map.decks.size();++j){
+                    const auto& d=map.decks[j];
+                    double at=pos-d.shift(ticks);
+                    if(at<d.left || at>d.right || fallTime(j,pos)>=0)continue;
+                    double h=deckTop(j,pos);
+                    if(std::abs(h-ref)<std::abs(best-ref))best=h;
+                }
+                return best;
+            };
+            auto place=[&](double pos,bool spawn){
+                double mid=surface(pos,e.z-9);
+                if(mid<-8192 || (!spawn && std::abs(mid+9-e.z)>10))return false;
+                double left=surface(pos-16,mid),right=surface(pos+16,mid);
+                if(std::max(std::abs(left-mid),std::abs(right-mid))>9)return false;
+                e.x=pos;e.z=mid+9;
+                e.headOffset=(e.direction<0?left:right)-mid;
+                e.tailOffset=(e.direction<0?right:left)-mid;
+                return true;
+            };
+            if(!e.active || !place(e.x,false)){
+                e.active=false;
+                for(int n=0;n<=48 && !e.active;++n)e.active=place(home-n,true)||place(home+n,true);
+                e.hidden=!e.active;
+            }else{
+                double pos=e.x+e.direction*spec.speed;
+                if((spec.range>0 && std::abs(pos-home)>spec.range) || !place(pos,false)){
+                    e.direction=-e.direction;std::swap(e.headOffset,e.tailOffset);
+                }
+            }
+            continue;
+        }
         if(spec.motion)
         {
             e.hidden=false;e.active=true;
@@ -524,6 +595,7 @@ void solidContacts(double old,double before,bool walk)
         {
             opened[i]=1;
             int prize=i<map.prizes.size()?map.prizes[i]:6;
+            if(prize==2 || prize==6) pickupTicks=54;
             if(prize==2) ++lives;
             if(prize==3) shoes=1200;
             if(prize==4 || prize>=7) {barrier=true; element=prize>=7?prize:0;}
@@ -1097,6 +1169,11 @@ void hillStep(Input in)
             double roof=map.roof(t,x);
             if(roof>floor) { floor=roof; next=-1; }
         }
+    // Lava still hurts on contact, including when a previous hit wears off.
+    for(const auto& pool:map.forge)
+        if(pool.kind==ForgeKind::Lava && x>=pool.x-6 && x<=pool.x+pool.w+6 &&
+           pool.y>floor && before>=pool.y-1 && z<=pool.y && vz<=0)
+        {floor=pool.y;next=-1;}
     if(springFloor>floor){floor=springFloor;next=-1;}
     if((walk && floor>=before-19) || (z<=floor && vz<=0))
     {

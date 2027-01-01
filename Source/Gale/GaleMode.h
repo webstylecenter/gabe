@@ -86,6 +86,11 @@ private:
     UPROPERTY() TObjectPtr<class UPointLightComponent> Lantern;
     UPROPERTY() TObjectPtr<UProceduralMeshComponent> LampCore;
     UPROPERTY() TObjectPtr<UProceduralMeshComponent> Pilot;
+    UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> PowerFilm;
+    UPROPERTY() TObjectPtr<UProceduralMeshComponent> PowerQuad;
+    UPROPERTY() TObjectPtr<class UPointLightComponent> StarLight;
+    void BuildPower();
+    void PresentPower(FVector Center,double Time);
     void BuildHill();
     void PresentHill(FVector Feet,double Pitch,double Time,bool Show);
     UPROPERTY() TObjectPtr<UProceduralMeshComponent> Wheel;

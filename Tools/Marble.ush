@@ -38,7 +38,10 @@ if(Band.x>1.5){
     float mortar=smoothstep(.35,1.55,min(edge.x,edge.y)+grain-.6);
     float3 brick=lerp(float3(.085,.047,.14),float3(.37,.26,.45),.55*g.hash(floor(p))+.45*grain);
     brick+=.16*smoothstep(.85,.96,frac(p.y));
-    return lerp(float3(.03,.017,.051),brick,mortar);
+    float3 delta=float3(PositionXY*52.-float2(FlashX,-26.),q.y-FlashZ);
+    float falloff=saturate(1.-length(delta)/148.);
+    float3 lit=1.+FlashPower*falloff*falloff*float3(2.4,1.8,1.);
+    return lit*lerp(float3(.03,.017,.051),brick,mortar);
 }
 if(Band.x>.5){
     float2 p=q*float2(.026,.06);

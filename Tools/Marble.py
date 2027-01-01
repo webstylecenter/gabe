@@ -14,8 +14,8 @@ mat.set_editor_property('two_sided',True)
 mat.set_editor_property('shading_model',u.MaterialShadingModel.MSM_UNLIT)
 node = ed.create_material_expression(mat,u.MaterialExpressionCustom,-600,0)
 pins = []
-channels = {'Coords':0, 'Band':1, 'Altitude':3}
-inputs = (*channels, 'MoveX', 'Clock', 'Slope')
+channels = {'Coords':0, 'Band':1, 'Altitude':3, 'PositionXY':2}
+inputs = (*channels, 'MoveX', 'Clock', 'Slope', 'FlashX', 'FlashZ', 'FlashPower')
 for key in inputs:
     pin = u.CustomInput()
     pin.set_editor_property('input_name',key)

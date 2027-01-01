@@ -68,15 +68,54 @@ int main(){
         Course zone;
         assert(atelier(data.str(),zone) && zone.marble() && zone.trail.size()==62);
         Run game;game.start(zone);
+        // Lava is a one-way floor. Recover from the impulse, walk during
+        // immunity and lose a life on the next contact without rings.
+        game.x=3370;game.z=-810;game.vz=-6;game.grounded=false;game.rings=8;
+        for(int i=0;i<10 && !game.stun;++i) game.step({});
+        assert(game.stun && !game.rings && game.vz>0 && game.z==-832);
+        for(int i=0;i<70;++i){
+            game.step({});
+            assert(game.z>=-832 && game.lives==3);
+        }
+        assert(game.grounded && game.z==-832);
+        double startX=game.x;
+        for(int i=0;i<24;++i)game.step({1});
+        assert(game.x>startX && game.z==-832);
+        game.rings=0;game.shield=0;game.step({});
+        assert(game.lives==2);
+        game.restart();
+        assert(zone.foes[0].kind==Kind::Caterpillar && zone.foes[8].kind==Kind::Bat);
+        game.x=2610;game.z=-352;
+        bool dives=false,flies=false,returns=false;
+        for(int n=1;n<360;++n){
+            game.ticks=n;game.stepForge({});game.patrol();
+            auto& bat=game.patrols[8];
+            dives|=bat.steps==1;flies|=bat.steps==2;
+            returns|=flies && bat.steps==0 && bat.z==-240;
+            auto& worm=game.patrols[0];
+            bool floor=false;
+            for(size_t j=0;j<game.map.decks.size();++j){
+                auto& d=game.map.decks[j];
+                if(worm.x>=d.left && worm.x<=d.right && std::abs(game.deckTop(j,worm.x)+9-worm.z)<.01) floor=true;
+            }
+            assert(worm.active && floor);
+        }
+        assert(dives && flies && returns);
+        auto& worm=game.patrols[3];
+        game.attack=true;game.z=worm.z;game.x=worm.x;
+        assert(game.wormSpikes(3));
+        game.x+=worm.direction*21;
+        assert(!game.wormSpikes(3) && game.hitsFoe(3));
+        game.restart();
         // R/L run to an X coordinate. Lowercase commands last a fixed number
         // of frames. J sets jump duration for the next command.
         std::istringstream route(
             "R455 J42 R762 J42 R923 J42 r65 J42 R1270 J42 R1368 l23 r97 J42 R1600 J42 R1830 J42 "
             "R2620 J42 R2870 J42 R3080 J42 R3330 J42 r138 "
-            "l154 J4 l63 J4 l63 J4 l63 J4 l102 J17 l73 r189 w100 l65 r120 L2640 "
-            "R3015 r15 l14 w286 r11 J40 r70 J5 R4035 J35 r21 l14 w180 r96 "
-            "J38 w149 J35 l64 J38 l33 w80 r51 l5 w10 J40 w93 r17 J7 R4252 J20 r63 "
-            "J32 r57 J40 R4689 J40 r102 J40 R5185 J40 r265");
+            "l154 J4 l63 J4 l63 J4 l63 J1 l70 J5 l70 J17 l50 J2 l52 r189 w22 J2 w78 l65 r120 L2640 w477 "
+            "R3015 r15 l14 w286 r11 J40 r70 w40 J5 R4035 J35 r21 l14 w180 r96 "
+            "J38 w220 J35 l64 J38 l33 w112 r51 l5 w10 J40 w93 r17 J7 R4252 J20 r63 "
+            "J32 r57 J40 R4689 J40 r102 J40 R5270 J40 R5530 J40 r280");
         char cmd;
         int n,hold=0;
         bool plate=false;

@@ -161,7 +161,7 @@ inline bool atelier(const std::string& data,Course& result)
         else if(tag=="switch") m.switches.push_back(p);
         else if(tag=="bot")
         {
-            if(a<0 || a>8 || b<0 || b>4 || w<0 || w>4096 || c<0 || c>16) return false;
+            if(a<0 || a>10 || b<0 || b>4 || w<0 || w>4096 || c<0 || c>16) return false;
             m.guards.push_back(x);m.foes.push_back({Kind(int(a)),y,d<0?-1:1,int(b),w,c,a==2 && h>0?h:264.84375});
         }
         else

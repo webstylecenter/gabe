@@ -22,6 +22,7 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
+#include "Components/PointLightComponent.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
 #include "Misc/FileHelper.h"
@@ -390,6 +391,16 @@ void AGaleMode::LoadTrack(int32 Slot,int32 Level)
             }
             for(int32 j=0;j<FMath::Clamp(ReviewSteps,0,1800);++j) Run.step({1,roll});
         }
+#if WITH_EDITOR
+        int32 Power=0;
+        if(FParse::Value(FCommandLine::Get(),TEXT("GalePower="),Power)){
+            Run.invincible=Power==5?1200:0;
+            Run.barrier=Power==4 || Power>=7;
+            Run.element=Power>=7?Power:0;
+            Run.shoes=Power==3?1200:0;
+            Run.pickupTicks=Power==6?54:0;
+        }
+#endif
         int32 ReviewHeight=0;
         if(FParse::Value(FCommandLine::Get(),TEXT("GaleHeight="),ReviewHeight))
         {
@@ -800,16 +811,21 @@ void AGaleMode::BuildCoast()
         auto moving=Art::machinePart(kind);
         for(double side:{-1.,1.})
         {
+            if(kind==Gale::Kind::Caterpillar){
+                moving=Art::Mesh{};
+                Art::crawlerShell(moving,0,side<0);
+            }
             if(moving.indices.empty()) { GuardParts.Add(nullptr); continue; }
             auto* part=Model(detailed ? crab[side<0?1:2] : moving);
             part->AttachToComponent(Guards.Last().Get(),FAttachmentTransformRules::KeepRelativeTransform);
             bool wing=kind==Gale::Kind::Wasp,wheel=kind==Gale::Kind::Crawler;
             part->SetRelativeLocation(At(side*(wing?3.:9.),wing?9.:wheel?-9.:1.,wing?2.:0.));
-            if(!detailed) part->SetRelativeScale3D(V(side,1,1));
+            if(!detailed && kind!=Gale::Kind::Caterpillar) part->SetRelativeScale3D(V(side,1,1));
             GuardParts.Add(part);
         }
     }
     BuildHill();
+    BuildPower();
     Pilot=Model(Art::courier());
     Shell=Model(RunnerParts.Num()==5 ? Art::curled() : Art::tyre(true));
     Wheel=Model(Art::tyre(false));
@@ -972,12 +988,6 @@ void AGaleMode::ShowMotes(double Time)
         {
             double Age=std::fmod(Time*.6+.343*I,1.);
             Dot(2,At(Run.x+std::sin(I*2.7)*206+Age*18,Run.z+Age*156,-36),1.6,1,0);
-        }
-    if((Run.map.jungle || Run.map.workshop) && Run.barrier)
-        for(int I=0;I<22;++I)
-        {
-            double A=Time*5+I*Gale::tau/22;
-            Dot(Run.element==7?0:Run.element==9?2:1,At(Run.x+25*std::cos(A),Run.z+18+25*std::sin(A),12),1.25,2.4,90+FMath::RadiansToDegrees(A));
         }
     if(Run.map.jungle && Run.arenaTime && Run.health)
     {
@@ -1209,6 +1219,8 @@ void AGaleMode::Tick(float Seconds)
     UpdateMusic(Seconds);
 }
 
+#include "Power.inl"
+
 void AGaleMode::Present(float Seconds)
 {
     auto& Course=Run.map;
@@ -1231,6 +1243,7 @@ void AGaleMode::Present(float Seconds)
         Axis=At(0,std::cos(angle),-std::sin(angle));
     }
     V Center=Position+Axis*17;
+    PresentPower(Center,T);
     bool Curl=Run.rolling || Run.attack || Run.charge>0;
     bool Visible=!Run.shield || Run.ticks%8<5;
     PresentHill(Position,Pitch,T,Visible && !Curl);
@@ -1283,7 +1296,9 @@ void AGaleMode::Present(float Seconds)
             }
             Guards[I]->SetRelativeScale3D(V(-foe.direction,1,1));
             auto kind=Course.foes[I].kind;
-            if(kind==Gale::Kind::Missile || kind==Gale::Kind::Ambush)
+            if(kind==Gale::Kind::Bat)nod=foe.steps?0.:180.;
+            else if(kind==Gale::Kind::Caterpillar)nod=0;
+            else if(kind==Gale::Kind::Missile || kind==Gale::Kind::Ambush)
             {
                 double u=foe.reveal();
                 Guards[I]->SetRelativeScale3D(V(-foe.direction*u,u,u));
@@ -1301,6 +1316,12 @@ void AGaleMode::Present(float Seconds)
                 if(!part) continue;
                 double side=j?1.:-1.;
                 double angle=0;
+                if(kind==Gale::Kind::Bat){
+                    part->SetRelativeLocation(At(side*6,1));
+                    angle=side*(foe.steps?40.*std::sin(T*38+I):-76.);
+                }
+                if(kind==Gale::Kind::Caterpillar)
+                    part->SetRelativeLocation(At(side*16,j?foe.tailOffset:foe.headOffset));
                 if(kind==Gale::Kind::Wasp)
                     angle=side*(39.+34.*std::sin(T*51+I));
                 if(kind==Gale::Kind::Crab)

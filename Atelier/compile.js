@@ -269,7 +269,7 @@ function compile(m){
   }
   if(t==='spring'){line(t,x,y,0,0,a,o.angle||0);continue}
   if(['path','start','ring','post','mega','switch','swing','tv','spring','bot'].includes(t)){
-   if(t==='bot')need(o,a>=0&&a<=8&&b>=0&&b<=4&&c>=0&&c<=16&&w>=0&&w<=4096,'Check enemy settings');
+   if(t==='bot')need(o,a>=0&&a<=10&&b>=0&&b<=4&&c>=0&&c<=16&&w>=0&&w<=4096,'Check enemy settings');
    line(t,x,y,w,h,a,b,c,d);continue;
   }
   need(o,w>=1&&w<=4096,'Width must be 1–4096');

@@ -87,7 +87,7 @@ struct Run
             resetForge();
             std::fill(trigger.begin(),trigger.end(),-1);
             std::fill(bump.begin(),bump.end(),-1);
-            arenaTime=hitDelay=defeat=shoes=0;bossX=96;
+            arenaTime=hitDelay=defeat=pickupTicks=shoes=0;bossX=96;
             health=8;
             z=respawn || map.testStart ? respawnZ : map.ground(x);
             vx=vz=charge=tilt=0;
@@ -328,14 +328,24 @@ struct Run
         }
     }
 
+    Point lastSpeed{},drift{},driftRate{};
     void step(Input in)
     {
         events.clear();
         if(won) return;
+        // Damped liquid displacement in the player's accelerating frame.
+        auto slosh=[](double speed,double& last,double& offset,double& rate){
+            rate=.81*rate-.085*offset-.036*(speed-last);
+            offset=std::clamp(offset+rate,-.84,.84);
+            last=speed;
+        };
+        slosh(vx,lastSpeed.x,drift.x,driftRate.x);
+        slosh(vz,lastSpeed.z,drift.z,driftRate.z);
         ++ticks;
         if(shield) --shield;
         if(invincible) --invincible;
         if(shoes) --shoes;
+        if(pickupTicks) --pickupTicks;
         if(cooldown) --cooldown;
         if(stun) { --stun; in={}; }
         bool wet=submerged();
@@ -407,6 +417,11 @@ struct Run
             if(map.jungle && map.foes[i].kind==Kind::Electric && (x-g.x)*patrols[i].direction<9)
             {
                 if(!shield) {damage();return;}
+                continue;
+            }
+            if(map.hill() && map.foes[i].kind==Kind::Caterpillar && !invincible && wormSpikes(i))
+            {
+                if(!shield){damage();return;}
                 continue;
             }
             if(attack || rolling || charge>0 || invincible)

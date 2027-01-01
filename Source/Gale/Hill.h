@@ -30,9 +30,35 @@ inline Mesh curled()
     return m;
 }
 // Local origin is the hinge. Mirror the second assembly in the scene.
+inline void crawlerShell(Mesh& m,double x,bool head)
+{
+    m.oval({x,0,0},{9,9,8},head?ruby:Paint{0x2877bb,.23,.49});
+    m.tube({x,-6,-4},{x,-10,-4},5,5,carbon,18);
+    m.rim({x,-10,-4},3,1,steel,14);
+    m.oval({x,-11,-4},{1.6,1,1.6},gold);
+    if(head){
+        m.oval({x-4,-6,3},{5,4,5},ivory);
+        m.oval({x-6,-9,3},{2,1.6,3},carbon);
+        m.oval({x-8,0,-1},{4,7,3},gold);
+    }else{
+        m.tube({x,0,6},{x,0,9},6,5,gold);
+        m.tube({x,0,9},{x,0,23},5,.15,ivory,12);
+    }
+}
 inline Mesh machinePart(Kind kind)
 {
     Mesh m;
+    if(kind==Kind::Bat){
+        constexpr Paint web{0x7949bd,.32,.28};
+        m.tube({0,0,0},{11,0,9},2,1.6,carbon);
+        m.tube({11,0,9},{22,0,-3},1.6,.6,carbon);
+        for(int i=0;i<3;i++){
+            double a=1+i*7;
+            m.quad({a,0,-5},{a+3,0,-2},{a+7,0,-5},{11,0,9},web);
+            m.quad({11,.1,9},{a+7,.1,-5},{a+3,.1,-2},{a,.1,-5},web);
+            m.tube({11,0,9},{a,0,-5},1,.45,carbon);
+        }
+    }
     if(kind==Kind::Wasp)
     {
         m.oval({9,0,1},{11,2,5},Paint{0xb3edff,.22},16,8);
@@ -147,6 +173,18 @@ inline void palmPerch(Mesh& mesh,const Course::Decoration& tree,Vec root)
 inline Mesh jungleRobot(Kind kind,bool hanging=false)
 {
     Mesh m;
+    if(kind==Kind::Caterpillar){crawlerShell(m,0,false);return m;}
+    if(kind==Kind::Bat){
+        m.oval({0,0,0},{10,8,10},Paint{0x38226b,.25,.38});
+        for(double s:{-1.,1.}){
+            m.tube({s*6,0,6},{s*9,0,16},4,.3,ruby);
+            m.oval({s*4,-6,2},{4,3,4},ivory);
+            m.oval({s*4-1,-9,2},{1.7,1,2.7},carbon);
+            m.tube({s*4,-6,-4},{s*3,-7,-10},2,.2,ivory);
+        }
+        m.oval({0,-9,-2},{3,2,2},ruby);
+        return m;
+    }
     constexpr Paint violet{0x52339a,.3,.45}, blue{0x1678d9,.25,.5};
     if(kind==Kind::Bloom)
     {

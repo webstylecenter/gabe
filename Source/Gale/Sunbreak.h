@@ -30,7 +30,7 @@ struct Loop {
                 elevation+radius*(1-std::cos(a))+along*std::sin(a)};
     }
 };
-enum class Kind { Crab, Wasp, Fish, Crawler, Ambush, Missile, Electric, Bloom, Monkey };
+enum class Kind { Crab, Wasp, Fish, Crawler, Ambush, Missile, Electric, Bloom, Monkey, Bat, Caterpillar };
 struct Foe { Kind kind; double z; int direction=-1, motion=0; double range=0,speed=1,jumpHeight=264.84375;bool hanging=false; };
 enum IslandDeck { Lift=16, LogStream, StepRock, DiveRock, RollFloor, RopeBridge,
     FloodGate, FlipStep, MistStone, Ceiling, DashGate, PitStone, FragileLip, Shuttle, MarblePillar=33, Press, Weight, Portcullis };
