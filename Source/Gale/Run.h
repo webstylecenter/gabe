@@ -47,6 +47,8 @@ struct Run
             }
         }
         taken.resize(map.trail.size());
+        fernDrop.resize(map.swings.size());
+        for(size_t i=0;i<map.fernModes.size();++i)if(map.fernModes[i]==16)fernDrop[i]=176;
         trigger.assign(map.decks.size(),-1);
         bump.assign(map.boxes.size(),-1);
         sag.resize(map.decks.size());

@@ -9,7 +9,7 @@ function publish(dir,series){
  const files=levels.map(({id,level},index)=>{
   if(typeof id!=='string'||!/^[a-z0-9-]{1,48}$/.test(id)||ids.has(id))throw Error('Invalid level ID');
   ids.add(id);
-  try{return compile(level)}catch(e){throw Error('Level '+(index+1)+' · '+e.message)}
+  try{return compile(level)}catch(e){throw Object.assign(Error('Level '+(index+1)+' · '+e.message),{levelId:id,itemIndex:e.itemIndex})}
  });
  const selected=levels.findIndex(entry=>entry.id===active);
  if(selected<0)throw Error('Select a level');

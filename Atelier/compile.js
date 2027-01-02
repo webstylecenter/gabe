@@ -123,6 +123,10 @@ function supportLevels(model,x){
  }
  for(const p of model.items){
   if(isBlock(p)){
+   // Avoid carving distant blocks for every patrol sample in large caves.
+   const dx=x-p.x;
+   if(p.nodes.every(([u,,bend])=>!bend&&u<dx-1e-6) ||
+      p.nodes.every(([u,,bend])=>!bend&&u>dx+1e-6))continue;
    try{for(const y of blockLevels(p,x))if(!levels.some(l=>l.o===p&&Math.abs(l.y-y)<.01))levels.push({o:p,y})}catch{}
    continue
   }
@@ -179,8 +183,9 @@ function loopLead(o,route,exit){
 function compile(m){
  m={...m,finish:courseExtent(m)};
  const goals=m.items.filter(o=>o.t==='pole'||o.t==='boss');
- if(goals.length>1)throw Error('Use a single finish pole or boss');
- let strips=0;
+ function invalid(o,msg){return Object.assign(Error(msg),{itemIndex:m.items.indexOf(o)})}
+ if(goals.length>1)throw invalid(goals[1],'Use a single finish pole or boss');
+ let strips=0,group=0;
  const rows=[], pts=m.items.filter(o=>o.t==='ground').sort((a,b)=>a.x-b.x);
  if(!(m.finish>=512&&m.finish<=48000)||(!m.blocks&&pts.length<2))throw Error('Use at least two ground nodes and a length of 512–48000.');
  const line=(t,...v)=>{
@@ -188,14 +193,22 @@ function compile(m){
   if(!v.every(n=>Number.isFinite(n)&&Math.abs(n)<=60000)||Math.abs(v[1])>2400||Math.abs(v[3])>3200)throw Error('Invalid position for '+t);
   rows.push(t+' '+v.join(' '));
  };
- const need=(o,ok,msg)=>{if(!ok)throw Error(msg+' (x '+o.x+')')};
+ const need=(o,ok,msg)=>{if(!ok)throw invalid(o,msg+' (x '+o.x+')')};
  if(m.blocks){
+  const blocks=m.items.filter(o=>!o.fragile&&(isBlock(o)||['platform','wall','solid'].includes(o.t)));
+  const edges=o=>isBlock(o)?outline(o).map(p=>p[0]):[o.x,o.x+o.w];
+  const start=blocks.find(o=>o.startBlock);
+  if(blocks.length){
+   const left=Math.min(...(start?[start]:blocks).map(o=>Math.min(...edges(o))));
+   const right=Math.max(...blocks.map(o=>Math.max(...edges(o))));
+   if(right>left)line('viewBounds',left,0,right-left)
+  }
   if(pts.length||m.island)throw Error('Block courses cannot contain legacy ground nodes');
   line('blocks',0,0);
   if(!m.items.some(o=>o.t==='start')){
    const spawn=startPoint(m);
    if(!spawn||!Number.isFinite(spawn[1]))throw Error('Set a start block or test spawn');
-   if(spawn[1]<=m.deathY)throw Error('Move the start above the death line');
+   if(spawn[1]<=m.deathY)throw invalid(m.items.find(o=>o.startBlock),'Move the start above the death line');
    line('start',...spawn)
   }
  }
@@ -221,18 +234,32 @@ function compile(m){
  let forgeCount=0;
  const limits={pool:128,cave:256,mega:31,bot:512,fall:96,tube:90,tv:1024,loop:160};
  if(m.environment){
-  if(![1,2,3,4].includes(m.environment))throw Error('Unknown environment');
+  if(![1,2,3,4,5].includes(m.environment))throw Error('Unknown environment');
   line('environment',m.environment,0)
  }
  if(m.freeEnd&&!m.island&&!goals.length)line('free');
  for(const item of m.items){
+  try{
   const o=mounted(item,m);
   const {t,x,y,w=0,h=0,a=0,b=0,c=0,d=0,depth=48}=o;
   if(Object.hasOwn(limits,t))need(o,--limits[t]>=0,'Too many objects of type '+t);
   if(['ground','note'].includes(t))continue;
   if(isBlock(o)){
    need(o,o.closed,'Close the block');
+   if(o.fragile){
+    need(o,!o.startBlock,'The start block cannot crumble');
+    ++group
+   }
    carve(o,(_,l,base,width,rise,left,right)=>{
+    if(o.fragile){
+     const n=Math.ceil(width/16);
+     for(let i=0;i<n;i++){
+      const lo=left+(right-left)*i/n,hi=left+(right-left)*(i+1)/n;
+      line('shard',l+width*i/n,base+rise*i/n+lo,width/n,rise/n+hi-lo,lo,hi,group,Math.floor(Math.abs(l+width*i/n-o.x)/16));
+      need(o,++parts<=2900,'Too many breakable pieces')
+     }
+     return
+    }
     if(++strips>10000)throw Error('Too many curved segments');
     line('block',l,base+left,width,rise+right-left,left,right,{wall:30,platform:31,solid:32}[t])
    });
@@ -254,7 +281,11 @@ function compile(m){
   if(t==='pole'||t==='boss'){need(o,x>=0&&x<=m.finish,'Goal outside level');line(t,x,y,0,0,t==='boss'?a:0,t==='boss'?b:0);continue}
   if(t==='ceilingSpike'||t==='spike'){
    need(o,(!w||w>=4&&w<=4096)&&(!h||h>=4&&h<=2400),'Check spike dimensions');
-   line(t,x,y,w||46,h||32);continue
+   const direction=o.direction??(t==='spike'?0:2),interval=o.interval??0,phase=o.phase??0;
+   need(o,[0,1,2,3].includes(direction)&&Number.isInteger(interval)&&interval>=0&&interval<=3600&&Number.isInteger(phase)&&phase>=0&&phase<=7200,'Check spike direction, interval and phase');
+   if(interval||direction%2)line('teeth',x,y,w||46,h||32,direction,interval,phase);
+   else line(direction===2?'ceilingSpike':'spike',x,y,w||46,h||32);
+   continue
   }
   if(t==='bot'&&a===2&&h)need(o,h>=1&&h<=2400,'Check jump height');
   if(t==='pool'||t==='logs'){
@@ -272,7 +303,20 @@ function compile(m){
    if(t==='bot')need(o,a>=0&&a<=10&&b>=0&&b<=4&&c>=0&&c<=16&&w>=0&&w<=4096,'Check enemy settings');
    line(t,x,y,w,h,a,b,c,d);continue;
   }
-  need(o,w>=1&&w<=4096,'Width must be 1–4096');
+  if(['fern','hatch','drawbridge','crates'].includes(t)){
+   need(o,Number.isInteger(a)&&a>=0&&a<=(t==='crates'?1:15)&&[0,1].includes(b),'Check mine mechanism settings');
+   line(t,x,y,0,0,a,b);
+   decks+=t==='crates'?3:t==='fern'?0:1;
+   parts+=t==='crates'?3:t==='fern'?1:8;
+   continue
+  }
+  if(t!=='lantern')need(o,w>=1&&w<=4096,'Width must be 1–4096');
+  if(t==='lantern'||t==='shaft'){
+   need(o,o.layer===-1,'Place lighting in the background');
+   if(t==='lantern')need(o,[0,1,2,3].includes(o.mount),'Choose a lantern attachment');
+   else need(o,w>=24&&w<=800&&h>=32&&h<=1800,'Check daylight dimensions');
+   line('decor',x,y,t==='lantern'?24:w,t==='lantern'?40:h,t==='lantern'?3:4,-1,0,o.mount||0);continue
+  }
   if(t==='cave'){
    need(o,w>=16&&o.clearance>=52&&o.clearance<=1200&&Math.abs(o.bend||0)<=1600,'Check cave length, bend and clearance');
    line(t,x,y,w,h,o.clearance,o.bend||0);continue;
@@ -298,15 +342,23 @@ function compile(m){
    continue
   }
   if(t==='tube')need(o,w>=96&&Math.abs(a)<=180&&b>=0&&b<=8,'Check tunnel length, amplitude and waves');
+  if(t==='pendulum'){
+   need(o,b>=16&&b<=512&&w===64,'Use a 64-wide platform and chain length of 16–512');
+   line('deck',x,y+b,64,0,6,b,.63);parts+=2;decks++;continue
+  }
   if(t==='move')need(o,b>=30&&b<=3600&&Math.abs(a)<=2400,'Check travel time and distance');
   if(t==='fall')need(o,w<=1024,'Waterfall too wide');
   if(['vine','fall','tube','move'].includes(t)){line(t,x,y,w,h,a,b);continue}
   const k=({platform:11,solid:25,wall:0,bridge:1,rope:21,crumble:28,gate:26,brick:9,rock:18,drum:8,flip:23,mist:24,lift:16,deck:a})[t];
-  need(o,Number.isInteger(k),'Unknown object');
+  need(o,Number.isInteger(k),'Unknown object '+t);
   if([1,21,28].includes(k))need(o,w>=16&&w%16===0,'Use multiples of 16 for bridges and cliffs');
   if([0,18,25,26].includes(k))need(o,depth>=1&&depth<=2400,'Check thickness');
   line('deck',x,y,w,h,k,[0,18,25,26].includes(k)?depth:t==="crumble"?crumbleSide(m,o):b,o.bend||0);
   parts+=[1,21,28].includes(k)?w/16:k===9?8:1;decks++;
+  }catch(error){
+   error.itemIndex=m.items.indexOf(item);
+   throw error
+  }
  }
  if(decks>1400||parts>2900||rows.length>19999)throw Error('Too many objects in one course.');
  const music=m.music||'';

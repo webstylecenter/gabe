@@ -33,13 +33,14 @@ struct Loop {
 enum class Kind { Crab, Wasp, Fish, Crawler, Ambush, Missile, Electric, Bloom, Monkey, Bat, Caterpillar };
 struct Foe { Kind kind; double z; int direction=-1, motion=0; double range=0,speed=1,jumpHeight=264.84375;bool hanging=false; };
 enum IslandDeck { Lift=16, LogStream, StepRock, DiveRock, RollFloor, RopeBridge,
-    FloodGate, FlipStep, MistStone, Ceiling, DashGate, PitStone, FragileLip, Shuttle, MarblePillar=33, Press, Weight, Portcullis };
+    FloodGate, FlipStep, MistStone, Ceiling, DashGate, PitStone, FragileLip, Shuttle, MarblePillar=33, Press, Weight, Portcullis, MineCrate, MineHatch, MineGate };
 struct Deck
 {
     double left,right,a,b;
     int type; // 0 terrain, 1 bridge, 2 lift, 3 shuttle, 4 stone, 5 drop,
               // 6 pendulum, 7 collapsing lip, 8 spike drum, 9 wall, 10 rock, 11 pass-through turf
     double radius=0,cycleTicks=240,bend=0,deltaZ=0; // Pendulum length, or initial drum phase
+    int fracture=0,fallDelay=0;
     int phase(int tick,int period) const {return ((tick-int(radius))%period+period)%period;}
     double flip(int tick) const {return std::clamp((30.-std::abs(phase(tick,120)-60))/10.,0.,1.);}
     bool present(int tick) const
@@ -58,7 +59,7 @@ struct Deck
     // 12 is a piston extending underground, 13 is a fixed stone pier.
     bool pier() const { return type==12 || type==13; }
     bool solid() const { return type>=MarblePillar || type==30 || type==32 || type==Ceiling || type==FloodGate || type==DashGate || type==StepRock || type==DiveRock || type==PitStone || type==0 || bank() || (type>=8 && type<=10) || pier(); }
-    int pieces() const { return type==1 || type==7 || type==RopeBridge || type==FragileLip ? int((right-left)/16) : type==9 ? int((right-left)/4) : 1; }
+    int pieces() const { if(type==MineHatch || type==MineGate)return 8; if(fracture)return 1; return type==1 || type==7 || type==RopeBridge || type==FragileLip ? int((right-left)/16) : type==9 ? int((right-left)/4) : 1; }
     double oscillation(double tick) const
     {
         double f=std::fmod(tick,256.);
@@ -67,9 +68,16 @@ struct Deck
         if(u>64) v=128-(128-u)*(127-u)/64;
         return (radius<0 ? -1 : 1)*(f<128 ? v-64 : 64-v);
     }
-    double angle(double tick) const { return tau*.25*std::cos(tick*.032); }
+    double angle(double tick) const { return (type==6 && bend>0?bend:tau*.25)*std::cos(tick*.032); }
+    // MOVEDAI: start halfway along the upper edge. Three boxes, 128 ticks apart.
+    Point crateOffset(double tick) const {
+        double t=std::fmod(tick+cycleTicks+448.,384.);
+        return {bend*(t<128?t-64:t<192?64:t<320?256-t:-64),
+                t<128?0:t<192?128-t:t<320?-64:t-384};
+    }
     double shift(double tick) const
     {
+        if(type==MineCrate)return crateOffset(tick).x;
         if(type==Shuttle) return radius*(.5-.5*std::cos(tau*tick/cycleTicks));
         if(type==6) return radius*std::sin(angle(tick));
         return type==3 ? oscillation(tick) : 0.;
@@ -101,6 +109,7 @@ struct Deck
             return b*std::pow(t,5);
         }
         if(type==Shuttle) return a+(b-a)*(.5-.5*std::cos(tau*tick/cycleTicks));
+        if(type==MineCrate)return a+crateOffset(tick).z;
         if(type==Lift) return a+(b-a)*(.5-.5*std::cos(tau*(tick+radius)/256.));
         if(type==LogStream) return a-(a-b)*phase(int(tick),480)/480.;
         if(type==RopeBridge) return a-(9+load)*4*u*(1-u);
@@ -129,6 +138,30 @@ struct Course
 {
     std::string name;
     double finish=0, beacon=0;
+    double viewLeft=0,viewRight=0;
+    double cameraX(double desired,double halfWidth) const {
+        if(viewRight<=viewLeft)return desired;
+        if(viewRight-viewLeft<=2*halfWidth)return (viewLeft+viewRight)*.5;
+        return std::clamp(desired,viewLeft+halfWidth,viewRight-halfWidth);
+    }
+    struct RetractingSpikes {
+        double x,z,width,length;
+        int direction,interval,phase;
+        double reach(int frame) const {
+            if(!interval)return length;
+            int t=(frame+phase)%(interval*2);
+            return length*std::clamp(std::min(t,interval-t)/std::min(6.,interval*.5),0.,1.);
+        }
+        bool touches(double px,double foot,double head,int frame) const {
+            double size=reach(frame);
+            if(size<=0)return false;
+            double sign=direction<2?1.:-1.;
+            if(direction%2)return std::abs(px-x-sign*size*.5)<size*.5+7 && head>z-width*.5 && foot<z+width*.5;
+            double mid=z+sign*size*.5;
+            return std::abs(px-x)<width*.5 && head>mid-size*.5 && foot<mid+size*.5;
+        }
+    };
+    std::vector<RetractingSpikes> traps;
     std::vector<Point> profile, trail;
     std::vector<Shelf> shelves;
     std::vector<Forge> forge;
@@ -156,9 +189,10 @@ struct Course
         double topAt(double at)const{return z+.5*height*(1-std::cos(phaseAt(at)));}
     };
     std::vector<Cork> corks;
+    bool mine() const {return environment==5;}
     bool marble() const {return environment==4;}
     bool meadow() const {return environment==3 || marble();}
-    bool forest() const {return !meadow() && (jungle || environment!=0);}
+    bool forest() const {return !mine() && !meadow() && (jungle || environment!=0);}
     bool scorched(double at) const {return environment==2 || (!environment && jungle && at>=beacon);}
     Point spawn;
     std::vector<Deck> vines;
@@ -179,6 +213,7 @@ struct Course
     };
     std::vector<Passage> passages;
     double bridgeX=0;
+    std::vector<int> fernModes; // -1 swing, 0..15 switch, 16 rising vine
     std::vector<Point> swings,largeRings,switches;
     int springMonitor=-1;
     static constexpr double drainLeft=16992,drainRight=17936;
@@ -222,6 +257,7 @@ struct Course
         }
         bool spans(double at) const {return left<=at && at<=left+width;}
     };
+    static constexpr double galleryDepth=440;
     struct Decoration {
         double x,z,width,height;
         int kind,layer;

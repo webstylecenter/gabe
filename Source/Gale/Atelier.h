@@ -59,7 +59,7 @@ inline bool atelier(const std::string& data,Course& result)
         m=jungleCourse();originals.swap(m.passages);
         if(m.finish!=finish) return false;
         m.decks.clear();m.profile.clear();m.vines.clear();m.posts.clear();m.boxes.clear();
-        m.trail.clear();m.switches.clear();m.swings.clear();m.loops.clear();m.prizes.clear();
+        m.trail.clear();m.switches.clear();m.swings.clear();m.fernModes.clear();m.loops.clear();m.prizes.clear();
         m.guards.clear();m.foes.clear();m.largeRings.clear();m.falls.clear();m.spikes.clear();
         m.pads.clear();m.springZ.clear();m.springPower.clear();m.springMonitor=-1;
     }
@@ -96,6 +96,22 @@ inline bool atelier(const std::string& data,Course& result)
             auto& ring=m.loops.back();
             ring.routes[ring.count++]={w,h,a,b,int(c)};
         }
+        else if(tag=="viewBounds"){
+            if(w<=0)return false;
+            m.viewLeft=x;m.viewRight=x+w;
+        }
+        else if(tag=="shard"){
+            if(w<=0 || w>16.001 || a<0 || b<0 || c<1 || d<0 || ++parts>3000)return false;
+            Deck shard{x,x+w,y,y+h,FragileLip,a,b};
+            shard.fracture=int(c);
+            shard.fallDelay=int(d);
+            m.decks.push_back(shard);
+        }
+        else if(tag=="teeth"){
+            if(w<4 || w>4096 || h<4 || h>2400 || a<0 || a>3 || b<0 || b>3600 || c<0 || c>7200 ||
+               int(a)!=a || int(b)!=b || int(c)!=c || m.traps.size()>=512)return false;
+            m.traps.push_back({x,y,w,h,int(a),int(b),int(c)});
+        }
         else if(tag=="camera"){
             if(x<0 || x>3 || int(x)!=x)return false;
             m.cameraMode=int(x);
@@ -115,7 +131,7 @@ inline bool atelier(const std::string& data,Course& result)
             m.forge.push_back({ForgeKind(int(a)),x,y,w,h,b,c,d});
         }
         else if(tag=="environment"){
-            if(x!=1 && x!=2 && x!=3 && x!=4)return false;
+            if(x!=1 && x!=2 && x!=3 && x!=4 && x!=5)return false;
             m.environment=int(x);
         }
         else if(tag=="free")m.goalMode=1;
@@ -156,7 +172,22 @@ inline bool atelier(const std::string& data,Course& result)
         }
         else if(tag=="spring") {m.pads.push_back(x);m.springZ.push_back(y);m.padAngles.push_back(b*tau/360.);m.springPower.push_back(int(std::clamp(a,4.,24.)));}
         else if(tag=="tv") {if(b && island)m.springMonitor=int(m.boxes.size());m.boxes.push_back(p);m.prizes.push_back(int(a));}
-        else if(tag=="swing") m.swings.push_back(p);
+        else if(tag=="swing" || tag=="fern"){
+            if(tag=="fern" && (a<0 || a>15 || (b!=0 && b!=1)))return false;
+            m.swings.push_back(p);
+            m.fernModes.push_back(tag=="swing"?-1:b?16:int(a));
+        }
+        else if(tag=="crates"){
+            if(a!=0 && a!=1)return false;
+            parts+=3;
+            for(int j=0;j<3;j++)
+                m.decks.push_back({x-32,x+32,y+32,y+32,MineCrate,64,j*128.,a?-1.:1.});
+        }
+        else if(tag=="hatch" || tag=="drawbridge"){
+            if(a<0 || a>15)return false;
+            parts+=8;
+            m.decks.push_back({x,x+128,y,y,tag=="hatch"?MineHatch:MineGate,16,a});
+        }
         else if(tag=="mega") {if(m.largeRings.size()>=31)return false;m.largeRings.push_back(p);}
         else if(tag=="switch") m.switches.push_back(p);
         else if(tag=="bot")
@@ -174,8 +205,10 @@ inline bool atelier(const std::string& data,Course& result)
             }
             else if(tag=="decor")
             {
-                if(a<0 || a>2 || (b!=-1 && b!=1) || h<8 || h>2000 || m.decorations.size()>=2048)return false;
-                if(d<0 || d>3 || d!=int(d) || (d && a!=2))return false;
+                if(a<0 || a>4 || int(a)!=a || (b!=-1 && b!=1) || h<8 || h>2000 || m.decorations.size()>=2048)return false;
+                if(a>=3 && (b!=-1 || c!=0))return false;
+                if(a==4 && (w<24 || w>800 || h<32 || h>1800))return false;
+                if(d<0 || d>3 || d!=int(d) || (d && a!=2 && a!=3))return false;
                 m.decorations.push_back({x,y,w,h,int(a),int(b),c!=0,int(d)});
             }
             else if(tag=="loop")
@@ -215,7 +248,8 @@ inline bool atelier(const std::string& data,Course& result)
             else if(tag=="deck")
             {
                 int k=int(a);
-                if(k<0 || k>FragileLip || (k>1 && k!=3 && k!=8 && k!=9 && k!=11 && k<Lift)) return false;
+                if(k<0 || k>FragileLip || (k>1 && k!=3 && k!=6 && k!=8 && k!=9 && k!=11 && k<Lift)) return false;
+                if(k==6 && (w!=64 || b<16 || b>512 || c<0 || c>1.58))return false;
                 Deck part{x,x+w,y,y+h,k,b,240,c};
                 if(part.pieces()<1 || (k==9 && w!=32) || (k==0 && (b<1 || b>2400)))return false;
                 parts+=part.pieces();

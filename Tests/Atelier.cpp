@@ -6,6 +6,116 @@
 #include <iostream>
 int main(){
     using namespace Gale;
+    // Fixed-frame replays. L/W/R hold jump, l/w/r release it, d ducks.
+    // A/B/C press jump while steering left, neutral or right.
+    auto mineRun=[](int act,const char* keys){
+        std::ifstream input("Intermediate/Checks/MCZ"+std::to_string(act)+".track");
+        std::ostringstream data;data<<input.rdbuf();
+        Course zone;
+        assert(atelier(data.str(),zone) && zone.mine());
+        assert(zone.posts.size()==(act==1?3:4));
+        // Include the perspective offset of the near edge in the clearance.
+        for(auto ring:zone.trail)for(const auto& wall:zone.decks)if(wall.type==30){
+            double l=std::max(wall.left,ring.x-28),r=std::min(wall.right,ring.x+28);
+            if(l>=r)continue;
+            double top=std::max(wall.height(l,0,0),wall.height(r,0,0));
+            double base=std::min(wall.baseAt(l),wall.baseAt(r));
+            assert(top<=ring.z-14.99 || base>=ring.z+21.99);
+        }
+        assert(zone.fernModes.size()==(act==1?6:8));
+        int bridges=0,crates=0;
+        for(size_t j=0;j<zone.decks.size();++j){
+            auto& d=zone.decks[j];
+            if(d.type==MineCrate){
+                ++crates;
+                assert(d.solid() && d.depth()==64 && d.right-d.left==64);
+                for(int t=1;t<=384;t++){
+                    auto a=d.crateOffset(t-1),b=d.crateOffset(t);
+                    assert(std::abs(a.x-b.x)+std::abs(a.z-b.z)==1);
+                }
+                assert(d.shift(384)==d.shift(0));
+            }
+            if(d.type!=MineGate && d.type!=MineHatch)continue;
+            ++bridges;
+            Run pull;pull.start(zone);
+            size_t i=0;
+            while(i<zone.swings.size() && (zone.swings[i].x<d.left || zone.swings[i].x>d.right))++i;
+            assert(i<zone.swings.size() && !pull.hiddenDeck(j));
+            auto tip=pull.grip(i);
+            pull.x=tip.x;pull.z=tip.z-36;pull.grounded=false;
+            for(int t=0;t<=88;t++){
+                ++pull.ticks;
+                assert(pull.swingStep({}) && pull.x==tip.x && pull.z==tip.z-36-2*t);
+            }
+            assert(pull.swingStep({1,false,true,true}) && pull.swing<0 && pull.vz>0);
+            for(int t=0;t<90;t++){++pull.ticks;pull.swingStep({});}
+            assert(pull.hiddenDeck(j) && pull.grip(i).z==tip.z);
+            for(size_t k=0;k<zone.decks.size();k++)if(k!=j)assert(pull.trigger[k]<0);
+            if(d.type==MineGate){
+                pull.attack=false;pull.x=d.right-17;pull.z=d.a+30;pull.vx=12;
+                pull.solidContacts(d.right-29,pull.z,false);
+                assert(pull.x==d.right-25 && pull.vx==0);
+            }
+        }
+        // Probe both faces of an isolated moving crate, including lateral push.
+        Run box;
+        Course room;room.profile={{0,0},{512,0}};
+        room.decks.push_back({200,264,100,100,MineCrate,64,0,1});
+        box.start(room);box.ticks=1;box.z=48;
+        box.x=193;box.vx=6;box.solidContacts(187,48,false);
+        assert(box.x==192 && box.vx==0);
+        box.x=273;box.vx=0;box.solidContacts(273,48,false);
+        assert(box.x==274);
+        assert(crates==(act==1?6:9) && bridges==(act==1?4:2));
+        Run game;game.start(std::move(zone));
+        std::istringstream route(keys);
+        char key;int count;
+        while(route>>key>>count){
+            int dir=key=='A'||key=='L'||key=='l'?-1:key=='C'||key=='R'||key=='r'?1:0;
+            for(int frame=0;frame<count;++frame)
+                game.step({dir,key=='d',key>='A'&&key<='Z',key>='A'&&key<='C'});
+        }
+        assert(game.won && game.lives==3 && game.guardianHits==(act==1?0:8));
+        std::cout<<"Mystic Cave "<<act<<" complete replay OK\n";
+    };
+    mineRun(1,
+            "R1 C1 R60 C1 R53 r9 R19 C1 R14 r63 C1 R4 r24 R6 C1 R16 r18 C1 R24 l11 r9 R12 C1 R25 r23 R3 C1 R13 "
+            "l19 r10 R6 C1 R34 r19 R4 l7 L9 R17 r15 C1 R26 r20 R14 C1 R22 r21 R12 C1 R6 l20 r6 R15 r12 C1 R1 "
+            "C1 R10 r10 R34 r33 C1 R30 r43 R35 r23 C1 R20 l15 L5 A1 L1 R23 r60 R4 C1 R19 r29 R9 l11 r3 R8 C1 "
+            "R39 C1 R49 d11 B1 W25 R16 C1 R55 C1 R25 r16 R8 C1 R17 r6 R27 C1 R55 C1 R55 C1 R34 r13 R1 C1 R13 "
+            "l12 L9 R22 r4 R5 C1 R22 d12 W12 r12 R6 C1 R9 r89 B1 W29 R19 C1 R21 r33 C1 R46 r4 C1 R26 d22 W23 "
+            "R23 C1 R13 r4 R38 C1 R38 r40 C1 R4 r18 R7 r36 C1 R4 r3 R33 r2 C1 R36 ");
+    mineRun(2,
+            "R1 C1 R36 r4 R20 C1 R13 r124 R2 C1 R49 d6 W5 B1 W31 R17 C1 R20 r18 R16 r116 d6 B1 W18 d3 W28 B1 "
+            "r89 R21 l4 L18 R22 l22 r5 R12 C1 R5 l12 L5 R28 C1 R34 r17 R14 d23 W1 B1 W18 r9 R13 C1 R1 r81 R18 "
+            "C1 R28 r22 R5 r7 R6 C1 R23 r36 d20 B1 W20 r12 R14 C1 R6 r66 C1 R16 r32 C1 R1 r2 R32 l1 L2 A1 L6 "
+            "R10 r4 R35 r19 C1 R22 d27 B1 W1 d25 W13 d10 B1 W17 l21 r17 R4 r33 C1 R7 r1 R30 C1 R4 l20 r13 C1 "
+            "R38 r21 R3 l18 r10 C1 R7 l22 r20 R2 r42 C1 R45 r64 C1 R12 r30 l14 r7 C1 R6 r2 R30 C1 R10 r41 l8 "
+            "L24 r15 C1 R37 l4 L24 r6 R34 W24 R15 C1 R19 d37 W3 r15 C1 R6 d8 W20 l12 A1 L28 r27 ");
+    {
+        std::ifstream input("Intermediate/Checks/Feedback.track");
+        std::ostringstream data;data<<input.rdbuf();
+        Course zone;
+        assert(atelier(data.str(),zone));
+        assert(zone.cameraX(0,120)==120 && zone.cameraX(800,120)==680);
+        assert(zone.traps.size()==1);
+        auto trap=zone.traps.front();
+        assert(trap.touches(500,0,32,0) && !trap.touches(500,0,32,90));
+        assert(!trap.touches(460,0,32,0));
+        zone.boxes={{100,16}};
+        Run game;game.start(zone);
+        game.x=80;game.z=0;game.attack=true;
+        game.solidContacts(74,0,false);
+        assert(game.opened[0]);
+        game.start(zone);game.x=212;game.z=65;game.grounded=false;game.vz=-2;
+        game.step({});
+        int pieces=0;
+        for(size_t i=0;i<zone.decks.size();++i)if(zone.decks[i].fracture){
+            assert(game.trigger[i]>=0);
+            ++pieces;
+        }
+        assert(pieces>=6);
+    }
     {
         std::ifstream input("Intermediate/Checks/Marble.track");
         std::ostringstream data;data<<input.rdbuf();
@@ -109,6 +219,23 @@ int main(){
         game.restart();
         // R/L run to an X coordinate. Lowercase commands last a fixed number
         // of frames. J sets jump duration for the next command.
+        auto replay=[](Run& game,std::istringstream route,auto observe){
+            char cmd;
+            int n,hold=0;
+            while(!game.won && route>>cmd>>n){
+                if(cmd=='J'){hold=n;continue;}
+                int dir=cmd=='w'?0:cmd=='L'||cmd=='l'?-1:1;
+                bool target=cmd=='R'||cmd=='L';
+                for(int i=0;i<(target?800:n) && !game.won;++i){
+                    game.step({dir,false,hold>0,hold>0 && i==0});
+                    if(hold>0)--hold;
+                    assert(game.lives==3 && !game.stun);
+                    observe(game);
+                    if(target && dir*(game.x-n)>=0)break;
+                }
+            }
+            assert(game.won);
+        };
         std::istringstream route(
             "R455 J42 R762 J42 R923 J42 r65 J42 R1270 J42 R1368 l23 r97 J42 R1600 J42 R1830 J42 "
             "R2620 J42 R2870 J42 R3080 J42 R3330 J42 r138 "
@@ -116,24 +243,36 @@ int main(){
             "R3015 r15 l14 w286 r11 J40 r70 w40 J5 R4035 J35 r21 l14 w180 r96 "
             "J38 w220 J35 l64 J38 l33 w112 r51 l5 w10 J40 w93 r17 J7 R4252 J20 r63 "
             "J32 r57 J40 R4689 J40 r102 J40 R5270 J40 R5530 J40 r280");
-        char cmd;
-        int n,hold=0;
         bool plate=false;
-        while(!game.won && route>>cmd>>n){
-            if(cmd=='J'){hold=n;continue;}
-            int dir=cmd=='w'?0:cmd=='L'||cmd=='l'?-1:1;
-            bool target=cmd=='R'||cmd=='L';
-            for(int i=0;i<(target?800:n) && !game.won;++i){
-                game.step({dir,false,hold>0,hold>0 && i==0});
-                if(hold>0)--hold;
-                assert(game.lives==3 && !game.stun);
-                for(const auto& f:game.map.forge)
-                    if(f.kind==ForgeKind::Plate && f.active)plate=true;
-                if(target && dir*(game.x-n)>=0)break;
-            }
-        }
-        assert(plate && game.respawn==2688 && game.won);
+        replay(game,std::move(route),[&](const Run& state){
+            for(const auto& f:state.map.forge)
+                if(f.kind==ForgeKind::Plate && f.active)plate=true;
+        });
+        assert(plate && game.respawn==2688);
         std::cout<<"S1E3 Marble Zone: complete Act 1 replay OK\n";
+
+        std::ifstream act2("Intermediate/Checks/MZ2.track");
+        std::ostringstream stream;stream<<act2.rdbuf();
+        Course second;
+        assert(atelier(stream.str(),second) && second.marble() && second.trail.size()==55);
+        game.start(second);
+        bool chased=false,stars=false;
+        std::vector<bool> ridden(second.decks.size());
+        replay(game,std::istringstream(
+            "R170 J2 R390 J1 R696 J42 r110 J7 r110 r25 l62 J3 L1296 J36 L1056 J1 l108 r150 "
+            "R1368 J3 r80 R1678 J32 r88 J28 R2156 J38 r85 J6 r50 J1 l10 w20 r15 J6 r52 J34 "
+            "R3380 J38 r84 J36 r62 J30 r75 l10 J30 l54 J37 l62 r8 w218 J35 l72 J30 l85 l18 J5 "
+            "l45 J1 l62 l25 w210 J40 r120 J42 r51 J10 r65 J42 r65 J40 r74 J40 r57 J4 r52 J40 "
+            "r73 J37 r116 J20 r127 w140 l54 J2 l106 J8 l45 r145 R4800 J30 r75 J20 r75 r40 J38 "
+            "r70 w183 J38 l50 r5 w148 J36 r112 J40 r70 J42 r124 J40 r80 J40 r75 J40 r80 J32 "
+            "r180"),[&](const Run& state){
+            for(const auto& f:state.map.forge)
+                if(f.kind==ForgeKind::Surge && f.active && f.pos>f.x+300)chased=true;
+            if(state.support>=0 && state.map.decks[state.support].type==6)ridden[state.support]=true;
+            stars|=state.invincible>0;
+        });
+        assert(chased && stars && std::count(ridden.begin(),ridden.end(),true)==4);
+        std::cout<<"S1E4 Marble Zone: lava chase, four pendulums and complete Act 2 replay OK\n";
     }
     Series series;
     assert(series.read("b\na_1 play\nb_1 play\nc_1 draft\nd_1 play\n"));

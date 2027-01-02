@@ -169,6 +169,25 @@ void AGaleMode::ConfigureWeather()
     MeadowSky=nullptr;
     MeadowBackdrop=nullptr;
     MeadowLand=nullptr;
+    Mist->SetVolumetricFog(Run.map.mine());
+    if(Run.map.mine()){
+        // Start scattering beyond the lane (camera depth 460, 4 cm/unit).
+        Mist->SetVolumetricFogStartDistance(2240.f);
+        Mist->SetVolumetricFogNearFadeInDistance(420.f);
+        Mist->SetVolumetricFogDistance(6300.f);
+        Mist->SetVolumetricFogScatteringDistribution(.18f);
+        Mist->SetVolumetricFogExtinctionScale(.8f);
+        Mist->SetVolumetricFogEmissive(FLinearColor(.004f,.012f,.02f));
+        Sun->SetIntensity(2.4f);
+        Sun->SetLightColor(FLinearColor(.53f,.73f,.9f));
+        Fill->SetIntensity(.62f);
+        Mist->SetFogDensity(.14f);
+        Mist->SetStartDistance(2400);
+        Mist->SetFogInscatteringColor(FLinearColor(.038f,.094f,.12f));
+        Grade.AutoExposureBias=-.38f;
+        Grade.BloomIntensity=.42f;
+        return;
+    }
     if(Run.map.meadow()){
         if(auto* material=LoadObject<UMaterialInterface>(nullptr,Run.map.marble()?TEXT("/Game/CoastArt/M_Marble.M_Marble"):TEXT("/Game/CoastArt/M_SpringMeadow.M_SpringMeadow"))){
             MeadowSky=UMaterialInstanceDynamic::Create(material,this);
@@ -253,6 +272,7 @@ void AGaleMode::UpdateWeather(double Time,const FVector& View)
         double rise=std::clamp((View.Z/4.-76.)*.15,-32.,42.);
         if(MeadowLand)MeadowLand->SetRelativeLocation(FVector(0,0,View.Z-4*rise));
     }
+    if(Run.map.mine())return;
     if(Run.map.forest())
     {
         float Burn=Run.map.environment ? (Run.map.environment==2?1.f:0.f) : float(std::clamp(Run.raidEnd<0?0.:Run.raidEnd==0?1.:(Run.ticks-Run.raidEnd)/60.,0.,1.));

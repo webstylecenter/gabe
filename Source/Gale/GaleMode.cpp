@@ -511,7 +511,7 @@ void AGaleMode::DressCoast(const Gale::Art::Garden& Vista)
     auto& Course=Run.map;
     for(const auto& Prop:Course.decorations)
     {
-        if(Prop.kind==2 || (Course.marble() && Prop.kind==0 && Prop.layer<0)) continue;
+        if(Prop.kind>=2 || (Course.marble() && Prop.kind==0 && Prop.layer<0)) continue;
         double Depth=Prop.layer>0?86.:-104.;
         if(Prop.kind==1)
         {
@@ -533,7 +533,17 @@ void AGaleMode::DressCoast(const Gale::Art::Garden& Vista)
                 Place(Stone+int(std::abs(X)/48)%6,At(X,Floor+Cave.headroom(X)*.5,-142),
                     V(95,42,Cave.headroom(X)*1.35),R(0,0,0));
         }
-    if(Course.forest())
+    if(Course.mine()){
+        for(const auto& D:Course.decorations)if(D.kind==4){
+            double depth=Course.galleryDepth;
+            for(int I=0;I<24;++I){
+                double X=D.x+Jitter(-.62,.62)*D.width,H=Jitter(18,53),Y=-depth+Jitter(-48,42);
+                Place(Stone+I%6,At(X,D.z-8,Y),V(1.65*H,H*1.55,H*1.3),R(0,Jitter(0,360),0));
+                Place(Fern+I%4,At(X,D.z+H*.52,Y+14),V(H*1.82,H,H),R(0,Jitter(0,360),0));
+            }
+        }
+    }
+    else if(Course.forest())
     {
         for(double X=-460;X<Course.finish+512;X+=Jitter(34,83))
         {
@@ -681,7 +691,7 @@ void AGaleMode::DressCoast(const Gale::Art::Garden& Vista)
     for(int32 Index=0;Index<Groups.Num();++Index)
     {
         auto& G=Groups[Index];
-        if(Climate==3 && Index>=Fern) continue;
+        if(Climate==3 && !Course.mine() && Index>=Fern) continue;
         if(G.Component)
         {
             G.Component->AddInstances(G.Instances,false,false,false);
@@ -727,7 +737,7 @@ void AGaleMode::BuildCoast()
         {
             #include "JungleScene.inl"
         }
-        else
+        else if(!Course.mine())
         {
         Vista.vista(Course);
         if(!Vista.m.indices.empty()) Model(Vista.m);
@@ -736,9 +746,9 @@ void AGaleMode::BuildCoast()
         }
         DressCoast(Vista);
     }
-    if(!MeadowBackdrop || !Course.falls.empty()){
+    if((!MeadowBackdrop && !Course.mine()) || !Course.falls.empty()){
         Art::Garden Sea(606);
-        if(MeadowBackdrop) Sea.waterfalls(Course);
+        if(MeadowBackdrop || Course.mine()) Sea.waterfalls(Course);
         else Sea.water(Course);
         auto* WaterMesh=Model(Sea.m,true);
         WaterMesh->SetCastShadow(false);
@@ -783,7 +793,7 @@ void AGaleMode::BuildCoast()
     }
     auto Blades=Art::rotor();
     Art::Mesh Poles;
-    for(int I=-1;!Course.meadow() && !Course.forest() && I<Course.finish/1180+1;++I)
+    for(int I=-1;!Course.mine() && !Course.meadow() && !Course.forest() && I<Course.finish/1180+1;++I)
     {
         double X=1180*I+237,Z=(Course.blocks?Course.spawn.z:Course.ground(X))+318;
         Poles.tube({X,948,-480},{X,948,Z},23,10,Art::ivory);
@@ -1385,6 +1395,12 @@ void AGaleMode::Present(float Seconds)
         lensCamera->SetFieldOfView(float(FMath::Lerp(double(Lens),finalLens,zoom)));
         V focus=At(Course.goal.x+FinishDir*14.,Course.goal.z+46.,460.);
         Pos=FMath::Lerp(Target,focus,zoom);
+    }
+    // Clamp the visible world span after smoothing, including the finish zoom.
+    if(Course.viewRight>Course.viewLeft){
+        double distance=std::abs(Pos.Y/Unit)/std::cos(FMath::DegreesToRadians(8.*(1.-zoom)));
+        double halfWidth=distance*std::tan(FMath::DegreesToRadians(double(lensCamera->FieldOfView)*.5));
+        Pos.X=Unit*Course.cameraX(Pos.X/Unit,halfWidth);
     }
     Camera->SetActorLocationAndRotation(Pos,R(-8*(1.-zoom),-90,0));
     UpdateWeather(T,Pos);

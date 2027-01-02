@@ -32,6 +32,17 @@ else if(d.type==Gale::DashGate || d.type==Gale::FloodGate)
     }
     for(double s:{-1.,1.}) plank.box({s*(w*.5-2),-36,-h*.5},{4,5,h},lock?gold:copper);
 }
+else if(c.mine() && d.type==Gale::Shuttle)
+{
+    plank.box({0,6,-w*.5},{w,56,w},bark);
+    for(int n=0;n<5;++n)
+        plank.box({(n-2)*w*.2,-23,-w*.5},{w*.19,3,w},Paint{0xac652e}.tint(1-.08*(n%3)));
+    for(double sign:{-1.,1.}){
+        plank.box({sign*(w*.5-3),-26,-w*.5},{6,5,w},bronze);
+        plank.box({0,-26,-w*.5+sign*(w*.5-3)},{w,5,6},bronze);
+        plank.beam({sign*(w*.5-6),-27,-6},{-sign*(w*.5-6),-27,6-w},4,6,Paint{0xe8974a});
+    }
+}
 else if(d.type==Gale::Shuttle || d.type==Gale::LogStream || d.type==Gale::FlipStep || d.type==Gale::Lift)
 {
     for(double y:{-21.,0.,21.})

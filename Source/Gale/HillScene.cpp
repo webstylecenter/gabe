@@ -7,6 +7,7 @@
 #include "Engine/SkeletalMesh.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Components/PointLightComponent.h"
+#include "Components/SpotLightComponent.h"
 #include "ProceduralMeshComponent.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
@@ -81,7 +82,7 @@ void Lagoon(Gale::Art::Mesh& m,double x,double y,int index)
 void AGaleMode::BuildHill()
 {
     using namespace Gale::Art;
-    ForgeParts.Reset(); Magma=nullptr; RunnerParts.Reset(); Planks.Reset(); Features.Reset(); Pool=nullptr; SpringHeads.Reset(); StudioPole=nullptr; FinishBoard=nullptr; FinishSmile=nullptr; CheckLights.Reset(); StudioBoss=nullptr; Props.Reset(); Bullets.Reset(); Nuts.Reset(); Boss.Reset();
+    SpikeParts.Reset(); ForgeParts.Reset(); Magma=nullptr; RunnerParts.Reset(); Planks.Reset(); Features.Reset(); Pool=nullptr; SpringHeads.Reset(); StudioPole=nullptr; FinishBoard=nullptr; FinishSmile=nullptr; CheckLights.Reset(); StudioBoss=nullptr; Props.Reset(); Bullets.Reset(); Nuts.Reset(); Boss.Reset();
     Lantern=nullptr; LampCore=nullptr;
     TArray<uint8> Bytes;
     if(FFileHelper::LoadFileToArray(Bytes,*(FPaths::ProjectContentDir()/TEXT("Courses/Runner.bin"))))
@@ -120,7 +121,9 @@ void AGaleMode::BuildHill()
     // The monitors hidden in the map's foliage use real palm leaves in
     // front of the screen. Keep the trunk behind the gameplay plane.
     Mesh Static,bedrock;
+    auto* mineRock=c.mine()?LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/CoastArt/M_MineRock.M_MineRock")):nullptr;
 #include "MarbleScene.inl"
+#include "MineScene.inl"
     if(c.workshop)
     {
 #include "StudioScenery.inl"
@@ -138,9 +141,30 @@ void AGaleMode::BuildHill()
             Features.Add(Model(ring));
             Features.Last()->SetRelativeLocation(HillPos(p.x,p.z));
         }
-        for(auto p:c.swings)
+        for(size_t i=0;i<c.swings.size();++i)
         {
+            auto p=c.swings[i];
             Mesh rope;
+            if(Run.fernMode(i)>=0){
+                rope.tube({},{0,0,-131},3,2,Paint{0x526d27},8);
+                for(int k=0;k<11;k++){
+                    Vec root{0,0,-7.-10*k};
+                    double side=k%2?1.:-1.;
+                    Vec tip=root+Vec{side*(10+k%4),-2,-14};
+                    rope.beam(root,tip,3,2,Paint{0x83a937});
+                    for(int j=1;j<=4;j++){
+                        Vec mid=root+(tip-root)*(.18*j);
+                        rope.oval(mid+Vec{side*3,-1,1},{5,2,2},Paint{0x65932d},6,3);
+                    }
+                }
+                Features.Add(Model(rope));
+                Features.Last()->SetRelativeLocation(HillPos(p.x,p.z));
+                Mesh handle;
+                handle.rim({},9,3,Paint{0xb4cd4a},16);
+                handle.tube({0,0,9},{0,0,16},4,3,bronze);
+                Features.Add(Model(handle));
+                continue;
+            }
             rope.tube({},{0,0,-152},2,2,bronze);
             rope.rim({0,0,-152},10,3,gold);
             Features.Add(Model(rope));
@@ -291,11 +315,29 @@ void AGaleMode::BuildHill()
             Paint cap=d.type==31?Paint{0x5ecbcc}:d.type==32?jade:leaf;
             if(c.vaultAt((d.left+d.right)*.5,(d.a+d.b)*.5))
                 cap=d.type==31?Paint{0x629662}:Paint{0x997bb2};
+            if(c.mine() && d.type==30){
+                cap=Paint{0x63767b,.47,.36,.1};
+                Vec along=(q-p).unit();
+                double length=std::sqrt((q-p).dot(q-p));
+                int sleepers=std::max(1,int(std::round(length/19)));
+                for(int n=0;n<sleepers;n++){
+                    Vec mid=p+(q-p)*((n+.5)/sleepers)+back*.5;
+                    Static.block(mid,along*(length/sleepers*.485),back*.49,along.cross(front)*1.1,
+                        Paint{0x996543}.tint(.88+.12*std::sin(mid.x)));
+                    Static.box(mid+front*39-up*6,{6,3,10},bronze);
+                    Static.box(mid+front*41-up*5,{2,1,2},alloy);
+                }
+                for(double rail:{6.,70.}){
+                    Vec offset{0,rail,1.3};
+                    Static.beam(p+offset,q+offset,4,2.4,Paint{0x9bbbbb,.32,.6,.18});
+                }
+            }
             Static.quad(p,q,q+back,p+back,cap);
-            Static.quad(p+back,q+back,r+back,l+back,bark);
-            Static.quad(l+back,r+back,r,l,bark);
-            Static.quad(l,p,p+back,l+back,bark);
-            Static.quad(r+back,q+back,q,r,bark);
+            auto& sides=mineRock && d.type==30?bedrock:Static;
+            sides.quad(p+back,q+back,r+back,l+back,bark);
+            sides.quad(l+back,r+back,r,l,bark);
+            sides.quad(l,p,p+back,l+back,bark);
+            sides.quad(r+back,q+back,q,r,bark);
             auto face=[&](Mesh& mesh,Vec tl,Vec tr,Vec bl,Vec br,Paint tint){
                 if(tl.z>bl.z)mesh.quad(bl,br,tr,tl,tint);
                 else if(tr.z>br.z)mesh.quad(tr,tl,bl,br,tint);
@@ -375,7 +417,34 @@ void AGaleMode::BuildHill()
         for(int j=0;j<count;++j)
         {
             Mesh plank;
-            if(d.type>=Gale::MarblePillar){
+            if(d.type==Gale::MineCrate){
+                plank.box({0,0,-32},{62,62,62},Paint{0x613619});
+                for(int u=-2;u<=2;u++)
+                    plank.box({u*10.,-31,-32},{9.5,3,52},Paint{u%2?0xa4622du:0x894722u});
+                for(double s:{-1.,1.}){
+                    plank.box({s*28,0,-32},{7,66,64},Paint{0xb87537});
+                    plank.box({0,0,-32+s*28},{64,66,7},Paint{0xc18447});
+                    plank.beam({-25,-34,-32-s*25},{25,-34,-32+s*25},6,4,Paint{0xcd8944});
+                    for(double h:{-28.,28.})plank.oval({s*28,-34,-32+h},{2,2,2},steel,6,3);
+                }
+            }
+            else if(c.mine() && d.type==Gale::FragileLip){
+                double length=12+9*(d.radius<0?count-j-1:j);
+                plank.box({0,0,-6},{15.9,76,12},Paint{j%2?0x996543u:0x835131u});
+                for(double y:{-32.,32.}){
+                    plank.box({0,y,0},{16,5,2},Paint{0x9bbbbb,.32,.6,.18});
+                    plank.beam({-8,y,-12},{8,y,-12},5,6,bronze);
+                    plank.box({0,y,-12-length*.5},{14,6,length},Paint{0x593720});
+                    plank.box({0,y,-12-length},{15,8,4},steel);
+                }
+                plank.box({0,-39,-6},{4,2,4},steel);
+            }
+            else if(d.type==Gale::MineGate || d.type==Gale::MineHatch){
+                plank.tube({0,-39,-8},{0,39,-8},8,8,Paint{0x935428},14);
+                plank.tube({0,-40,-8},{0,-41,-8},6,6,Paint{0xd19451});
+                plank.oval({0,-42,-8},{2,1,2},steel,6,3);
+            }
+            else if(d.type>=Gale::MarblePillar){
 #include "MarblePlank.inl"
             }
             else if(d.pier())
@@ -411,6 +480,19 @@ void AGaleMode::BuildHill()
                 plank.tube({0,-39,-8},{0,39,-8},8,8,Paint{0xb36229},14);
                 plank.tube({0,-40,-8},{0,-41,-8},5,5,gold);
             }
+            else if(d.fracture)
+            {
+                double half=(d.right-d.left)*.5,rise=(d.b-d.a)*.5;
+                Vec l{-half,-38,-rise},r{half,-38,rise},back{0,76,0};
+                Vec a=l-Vec{0,0,d.radius},b=r-Vec{0,0,d.cycleTicks};
+                Paint stone{int(d.left/16)%2?0x825aabU:0x986bc2U};
+                plank.quad(a,b,r,l,stone);
+                plank.quad(l,r,r+back,l+back,leaf);
+                plank.quad(a+back,b+back,b,a,stone);
+                plank.quad(a,l,l+back,a+back,stone);
+                plank.quad(r,b,b+back,r+back,stone);
+                plank.quad(b+back,a+back,l+back,r+back,stone);
+            }
             else if(d.type==Gale::FragileLip && d.radius!=0)
             {
                 // Each falling slice shares its sloped top and underside with its neighbours.
@@ -430,7 +512,7 @@ void AGaleMode::BuildHill()
                     plank.quad(r+back,l+back,a+back,b+back,shade);
                 };
                 layer(0,0,-5,-5,leaf);
-                layer(-5,-5,-thickness(j),-thickness(j+1),Paint{j%2?0x9f4b24u:0xd78033u});
+                layer(-5,-5,-thickness(j),-thickness(j+1),c.marble()?Paint{j%2?0x825aabU:0x986bc2U}:Paint{j%2?0x9f4b24u:0xd78033u});
             }
             else if(d.type==7 || d.type==Gale::FragileLip)
             {
@@ -619,6 +701,23 @@ void AGaleMode::BuildHill()
             Static.tube({at,18.*j,base+2*sign},{at,18.*j,base+bed.height*sign},std::min(8.,pitch*.46),.2,ivory);
         }
     };
+    for(const auto& trap:c.traps){
+        Mesh teeth;
+        bool horizontal=trap.direction%2!=0;
+        double sign=trap.direction<2?1.:-1.;
+        int count=std::max(1,int(std::round(trap.width/15)));
+        double pitch=trap.width/count;
+        Static.box({trap.x,0,trap.z},horizontal?Vec{4,60,trap.width}:Vec{trap.width,60,4},carbon);
+        for(int i=0;i<count;i++)for(int j=-1;j<=1;j++){
+            double at=(i+.5)*pitch-trap.width*.5;
+            Vec foot=horizontal?Vec{0,18.*j,at}:Vec{at,18.*j,0};
+            Vec tip=foot+(horizontal?Vec{sign*trap.length,0,0}:Vec{0,0,sign*trap.length});
+            teeth.tube(foot,tip,std::min(8.,pitch*.46),.2,ivory);
+        }
+        auto* piece=Model(teeth);
+        piece->SetRelativeLocation(HillPos(trap.x,trap.z));
+        SpikeParts.Add(piece);
+    }
     for(auto s:c.ceilingSpikes)spikeBed(s,s.z,-1);
     if(!c.pools.empty())
     {
@@ -653,7 +752,7 @@ void AGaleMode::BuildHill()
             v.v=v.p.z;v.paint.glow=2;
         }
     }
-    if(!bedrock.indices.empty()) Model(bedrock,false,c.marble() && Magma?Magma.Get():rock);
+    if(!bedrock.indices.empty()) Model(bedrock,false,c.marble() && Magma?Magma.Get():(mineRock?mineRock:rock));
     // Act 1: the two offset shelves share a rock spine. Keep it behind
     // the playable plane and leave both crumbling ends unsupported.
     if(!c.jungle && !c.workshop)
@@ -1001,6 +1100,12 @@ void AGaleMode::PresentHill(FVector Feet,double Pitch,double Time,bool Show)
         Lantern->SetRelativeLocation(Feet+HillPos(23*Run.facing,Run.rolling?21:42,32));
     }
     LampCore->SetRelativeLocation(Lantern->GetRelativeLocation());
+    for(int32 i=0;i<SpikeParts.Num();++i){
+        auto& trap=c.traps[i];
+        double scale=trap.reach(Run.ticks)/trap.length;
+        SpikeParts[i]->SetVisibility(scale>0);
+        if(scale>0)SpikeParts[i]->SetRelativeScale3D(trap.direction%2?FVector(scale,1,1):FVector(1,1,scale));
+    }
     if(Magma)Magma->SetScalarParameterValue(TEXT("Clock"),float(Time));
     for(int32 n=0;n<ForgeParts.Num();++n){
         auto* piece=ForgeParts[n].Get();
@@ -1052,7 +1157,22 @@ void AGaleMode::PresentHill(FVector Feet,double Pitch,double Time,bool Show)
                 part->SetRelativeRotation(FRotator(age*6.,0,0));
             }
             else if(c.jungle && d.type==1) part->SetRelativeRotation(FRotator::ZeroRotator);
-            part->SetVisibility(age<82);
+            if(d.type==MineGate || d.type==MineHatch){
+                // Rotate the individual logs about their hinges, keeping the pivot fixed.
+                bool rightHinge=d.type==MineGate || j>=4;
+                double pivot=rightHinge?d.right-8:d.left+8;
+                double angle=std::clamp(Run.age(i)/(d.type==MineGate?64.:16.),0.,1.)*tau*.25;
+                px=pivot+(at-pivot)*std::cos(angle);
+                pz=d.a+std::abs(at-pivot)*std::sin(angle)*(d.type==MineGate?1.:-1.);
+                if(d.type==MineGate)pz+=16*std::sin(angle);
+                age=-1;
+            }
+            bool visible=age<82;
+            if(d.type==Gale::FragileLip && age>0)
+                for(const auto& pool:c.forge)
+                    if(pool.kind==Gale::ForgeKind::Lava && px>=pool.x && px<=pool.x+pool.w && pz<=pool.y && d.a>=pool.y)
+                        visible=false;
+            part->SetVisibility(visible);
             if(d.type==9)
             {
                 px=d.left+8+(j/4)*16;
@@ -1092,8 +1212,13 @@ void AGaleMode::PresentHill(FVector Feet,double Pitch,double Time,bool Show)
         int n=0;
         for(size_t j=0;j<c.largeRings.size();++j)
             Features[n++]->SetVisibility(!(Run.megaMask&(1u<<j)));
-        for(size_t j=0;j<c.swings.size();++j)
-            Features[n++]->SetRelativeRotation(FRotator(FMath::RadiansToDegrees(Run.swingAngle(j)),0,0));
+        for(size_t j=0;j<c.swings.size();++j){
+            if(Run.fernMode(j)>=0){
+                auto tip=Run.grip(j);
+                Features[n++]->SetRelativeScale3D(FVector(1,1,1+Run.fernDrop[j]/131.));
+                Features[n++]->SetRelativeLocation(HillPos(tip.x,tip.z));
+            }else Features[n++]->SetRelativeRotation(FRotator(FMath::RadiansToDegrees(Run.swingAngle(j)),0,0));
+        }
     }
     for(int i=0;i<CheckLights.Num();++i)
         CheckLights[i]->SetVisibility(c.posts[i].x<=Run.respawn && Run.respawn>0);

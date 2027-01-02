@@ -1,18 +1,22 @@
-const fs=require('node:fs'),path=require('node:path'),http=require('node:http'),publish=require('./series.cjs');
+const fs=require('node:fs'),path=require('node:path'),http=require('node:http');
 const dir=path.join(__dirname,'../Saved/Courses');
 fs.mkdirSync(dir,{recursive:true});
+const seriesPath=path.join(dir,'Series.json');
+const readSeries=()=>fs.existsSync(seriesPath)?fs.readFileSync(seriesPath,'utf8'):'null';
+const revision=body=>'"'+require('node:crypto').createHash('sha256').update(body).digest('hex')+'"';
 let companion=process.argv.includes('--companion')||process.argv.includes('--api');
 let port=process.argv.includes('--api')?48264:companion?48262:48261,host='127.0.0.1:'+port;
 const origin='http://127.0.0.1:48261';
 const types={'':'text/html','style.css':'text/css','app.js':'text/javascript','compile.js':'text/javascript','sprites.json':'application/json','island.json':'application/json'};
-for(let i=0;i<5;i++)types['scene'+i+'.png']='image/png';
+for(let i=0;i<6;i++)types['scene'+i+'.png']='image/png';
 const server=http.createServer(async(req,res)=>{
  res.setHeader('Cache-Control','no-store');
  const file=req.url.slice(1);
  if(companion){
   if(req.headers.origin!==origin){res.writeHead(403);return res.end()}
   res.setHeader('Access-Control-Allow-Origin',origin);
-  res.setHeader('Access-Control-Allow-Headers','Content-Type');
+  res.setHeader('Access-Control-Allow-Headers','Content-Type, If-Match');
+  res.setHeader('Access-Control-Expose-Headers','ETag');
   res.setHeader('Access-Control-Allow-Methods','GET,POST');
   if(req.method==='OPTIONS'){res.writeHead(204);return res.end()}
  }
@@ -38,7 +42,12 @@ const server=http.createServer(async(req,res)=>{
    return res.end(JSON.stringify(files))
   }
   if(req.method==='GET'&&(file==='last'||file==='series')){
-   const f=path.join(dir,file==='series'?'Series.json':'Atelier.json');
+   if(file==='series'){
+    const body=readSeries();
+    res.setHeader('ETag',revision(body));
+    return res.end(body)
+   }
+   const f=path.join(dir,'Atelier.json');
    return res.end(fs.existsSync(f)?fs.readFileSync(f):'null');
   }
   if(req.method==='POST'&&file==='publish'&&req.headers.origin===origin&&req.headers['content-type']==='application/json'){
@@ -46,11 +55,34 @@ const server=http.createServer(async(req,res)=>{
    for await(const buf of req){data+=buf;if(data.length>16000000)throw Error('File too large')}
    const series=JSON.parse(data);
    if(!series.levels)throw Error('Reload Gale Studio to publish the level tabs');
-   publish(dir,series);
+   // Compare and publish synchronously so concurrent tabs cannot both commit.
+   const before=readSeries();
+   if(req.headers['if-match']!==revision(before)){
+    res.writeHead(412);
+    return res.end('Studio has changed. Export your edits and refresh before publishing.')
+   }
+   const previous=JSON.parse(before);
+   for(const entry of series.levels){
+    const old=previous?.levels.find(e=>e.id===entry.id);
+    delete entry.previousDigest;
+    if(old){
+     const body=JSON.stringify(old.level);
+     entry.previousDigest=body===JSON.stringify(entry.level)?old.previousDigest:revision(body).slice(1,-1)
+    }
+   }
+   // A Studio process can outlive a project update. Match the files served to the editor.
+   for(const modulePath of ['./compile.js','./series.cjs'])delete require.cache[require.resolve(modulePath)];
+   require('./series.cjs')(dir,series);
+   res.setHeader('ETag',revision(readSeries()));
    return res.end('OK');
   }
   res.writeHead(404);res.end();
- }catch(e){res.writeHead(400);res.end(e.message)}
+ }catch(e){
+  if(e.levelId)res.setHeader('X-Gale-Level',e.levelId);
+  if(Number.isInteger(e.itemIndex))res.setHeader('X-Gale-Item',String(e.itemIndex));
+  res.setHeader('Access-Control-Expose-Headers','X-Gale-Level, X-Gale-Item');
+  res.writeHead(400);res.end(e.message)
+ }
 });
 server.on('error',async e=>{
  if(e.code!=='EADDRINUSE')throw e;

@@ -140,6 +140,7 @@ int fallTime(size_t i,double at) const
     {
         if(hiddenDeck(i)) return 120;
         if(t>=0 && (d.type==StepRock || d.type==DiveRock || d.type==RollFloor || d.type==DashGate || d.type==PitStone)) return t;
+        if(d.fracture)return t<0?-1:t-52-d.fallDelay;
         if(d.type==FragileLip && d.radius!=0)
         {
             int slice=std::clamp(int((at-d.left)/16),0,d.pieces()-1);
@@ -477,6 +478,17 @@ void solidContacts(double old,double before,bool walk)
                 continue;
             }
         }
+        if(d.type==MineGate && age(i)>=0){
+            double rise=std::sin(std::min(1.,age(i)/64.)*tau*.25);
+            slab(d.right-16,d.right,d.a+128*rise,d.a-16+16*rise,0,0);
+            continue;
+        }
+        if(d.type==MineCrate){
+            double dx=d.shift(ticks),top=deckTop(i,x);
+            if(int(i)!=support)slab(d.left+dx,d.right+dx,top,top-64,
+                top-d.height(x,ticks-1,0),dx-d.shift(ticks-1));
+            continue;
+        }
         if(!d.solid() || x<d.left-10 || x>d.right+10 || fallTime(i,x)>=0) continue;
         double h=deckTop(i,x);
         if(d.block()){
@@ -591,7 +603,11 @@ void solidContacts(double old,double before,bool walk)
                 { overhead=true;break; }
             if(overhead) continue;
         }
-        if(!rise && (rolling || (attack && before>=b.z+15 && vz<=0)) && z<=b.z+15 && z+head>b.z-15)
+        // A side hit requires the centre of the spinning player to reach the face.
+        // Grazing the top corner on the way up still uses the normal slab response.
+        bool sideStrike=(attack || rolling) && std::abs(x-b.x)<22 && std::abs(x-b.x)<std::abs(old-b.x)
+            && std::abs(z+head*.5-b.z)<=15;
+        if(!rise && (sideStrike || rolling || (attack && before>=b.z+15 && vz<=0)) && z<=b.z+15 && z+head>b.z-15)
         {
             opened[i]=1;
             int prize=i<map.prizes.size()?map.prizes[i]:6;
@@ -601,7 +617,7 @@ void solidContacts(double old,double before,bool walk)
             if(prize==4 || prize>=7) {barrier=true; element=prize>=7?prize:0;}
             if(prize==5) invincible=1200;
             if(prize==6) rings+=10;
-            if(!grounded) { z=b.z+15;vz=4; }
+            if(!grounded && !sideStrike) { z=b.z+15;vz=4; }
             events.push_back({Cue::Ring,b});
             continue;
         }
@@ -719,7 +735,7 @@ void hillStep(Input in)
             double from=x,feet=z;
             x+=d.shift(ticks)-d.shift(ticks-1);
             z=deckTop(support,x);
-            if(d.type==Shuttle || d.type==6 || d.type==2 || d.type==3 || d.type==12)
+            if(d.type==MineCrate || d.type==Shuttle || d.type==6 || d.type==2 || d.type==3 || d.type==12)
             {
                 solidContacts(from,feet,true);
                 if(z<deckTop(support,x)-.1) {support=-1;grounded=false;}
@@ -1188,7 +1204,11 @@ void hillStep(Input in)
         if(next>=0)
         {
             auto d=map.decks[next];
-            if((d.type==5 || d.type==7 || d.type==RopeBridge || d.type==FragileLip) && age(next)<0) trigger[next]=ticks;
+            if((d.type==5 || d.type==7 || d.type==RopeBridge || d.type==FragileLip) && age(next)<0){
+                trigger[next]=ticks;
+                if(d.fracture)for(size_t j=0;j<map.decks.size();++j)
+                    if(map.decks[j].fracture==d.fracture)trigger[j]=ticks;
+            }
             if(d.type==1) tilt=std::atan((deckTop(next,x+4)-deckTop(next,x-4))/8.);
             if(d.terrain()) tilt=d.bend?std::atan((d.height(x+1,0,0)-d.height(x-1,0,0))*.5):std::atan2(d.b-d.a,d.right-d.left);
             if(d.bank()) tilt=std::atan((d.height(x+1,0,0)-d.height(x-1,0,0))*.5);
@@ -1328,6 +1348,8 @@ void encounters(Point p)
     {
         double head=z+(rolling || attack ? 31 : 40);
         if(forgeHit(head)){damage();return;}
+        for(const auto& trap:map.traps)
+            if(trap.touches(x,z,head,ticks)){damage();return;}
         for(auto s:map.spikes)
             if(std::abs(s.x-x)<s.width/2 && head>s.z-s.height/2 && z<s.z+s.height/2) {damage();return;}
         for(auto s:map.ceilingSpikes)

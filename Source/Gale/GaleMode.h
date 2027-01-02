@@ -45,6 +45,7 @@ private:
     UPROPERTY() TObjectPtr<class UExponentialHeightFogComponent> Mist;
     UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> Squall;
     UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> Clouds;
+    UPROPERTY() TArray<TObjectPtr<UProceduralMeshComponent>> SpikeParts;
     UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> Magma;
     UPROPERTY() TArray<TObjectPtr<UProceduralMeshComponent>> ForgeParts;
     UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> MeadowSky;

@@ -22,10 +22,25 @@ Point raider() const
     return {map.beacon+76+70*std::cos(raidTime*.035),
         map.ground(map.beacon)+78+14*std::sin(raidTime*.04)+std::max(0,70-raidTime)*2+std::max(0,ticks-raidEnd)*double(raidEnd>=0)*3};
 }
+std::vector<int> fernDrop;
+int fernMode(size_t i) const {return i<map.fernModes.size()?map.fernModes[i]:-1;}
+void pullFern(size_t i){
+    const auto anchor=map.swings[i];
+    for(size_t j=0;j<map.decks.size();++j){
+        const auto& d=map.decks[j];
+        // Channel numbers are reused in distant rooms of the same act.
+        if((d.type==MineGate || d.type==MineHatch) && d.cycleTicks==fernMode(i) &&
+           d.left<=anchor.x && anchor.x<=d.right && d.a<anchor.z && trigger[j]<0){
+            trigger[j]=ticks;
+            events.push_back({Cue::Crash,{anchor.x,d.a}});
+        }
+    }
+}
 double swingAngle(size_t i) const {return 1.13*std::sin(ticks*.032+i*1.7);}
 Point grip(size_t i) const
 {
     auto a=map.swings[i];
+    if(fernMode(i)>=0)return {a.x,a.z-131-fernDrop[i]};
     return {a.x+152*std::sin(swingAngle(i)),a.z-152*std::cos(swingAngle(i))};
 }
 // The return bend carries a fast leftward roll up the face and out to the right.
@@ -47,9 +62,17 @@ bool rideBend()
 }
 bool swingStep(Input in)
 {
+    for(size_t i=0;i<map.fernModes.size();++i)if(fernMode(i)>=0){
+        bool lower=(swing==int(i))!=(fernMode(i)==16);
+        fernDrop[i]=std::clamp(fernDrop[i]+(lower?2:-2),0,176);
+    }
     if(swing<0 && !grounded && !stun && !vineDelay && vineIndex<0 && !in.down)
         for(size_t i=0;i<map.swings.size();++i)
-            if(std::hypot(grip(i).x-x,grip(i).z-z-36)<23) {swing=int(i);break;}
+            if(std::hypot(grip(i).x-x,grip(i).z-z-36)<23) {
+                swing=int(i);
+                if(fernMode(i)>=0)pullFern(i);
+                break;
+            }
     if(swing<0) return false;
     auto p=grip(swing);
     double angle=swingAngle(swing);
@@ -60,7 +83,10 @@ bool swingStep(Input in)
     {
         vx=dx+in.direction*(3+4*std::abs(std::sin(angle)));
         vz=in.down?0:6.5+std::max(0.,dx*std::tan(angle));
-        attack=!in.down;vineDelay=24;swing=-1;
+        if(fernMode(swing)>=0){
+            vx=in.direction*2.;vz=in.down?0:3.5;
+        }
+        attack=!in.down;vineDelay=fernMode(swing)>=0?60:24;swing=-1;
         events.push_back({Cue::Jump,center()});
     }
     return true;
@@ -68,6 +94,7 @@ bool swingStep(Input in)
 bool hiddenDeck(size_t i) const
 {
     auto& d=map.decks[i];
+    if(d.type==MineHatch || d.type==MineGate)return age(i)>=0;
     if(!d.present(ticks)) return true;
     if(d.type==FloodGate) return drainTick>=0;
     if(map.jungle && d.type==1 && std::abs(d.left-map.bridgeX)<90) return bridgeLost();

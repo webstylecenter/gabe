@@ -10,6 +10,14 @@ build('Banks',{freeEnd:true,blocks:true,deathY:-500,items:[
  ].map((nodes,index)=>({t:'wall',closed:true,x:(dir===1?0:700)+index*800,y:0,
    nodes:nodes.map(([x,y,b=0])=>[x*dir,y,b*dir])})))
 ]});
+const feedback={blocks:true,freeEnd:true,deathY:-500,items:[
+ {t:'start',x:48,y:0},
+ {t:'wall',x:0,y:0,w:800,h:0,depth:48},
+ {t:'platform',x:192,y:64,closed:true,fragile:true,nodes:[[0,0],[64,0],[96,-8],[96,-32],[0,-32]]},
+ {t:'spike',x:480,y:16,direction:1,w:22,h:26,interval:90,phase:30}
+]};
+build('Feedback',feedback);
+require('node:assert').throws(()=>compile({...feedback,items:[...feedback.items,{t:'unknown',x:480,y:16}]}),e=>e.itemIndex===4);
 const items=[];
 function put(t,x,y,w=0,h=0,a=0,b=0,c=0,d=1,depth=48){items.push({t,x,y,w,h,a,b,c,d,depth})}
 for(const [x,y] of [[0,0],[300,0],[500,80],[640,0],[3000,0]])put('ground',x,y);
@@ -121,4 +129,17 @@ build('Edges',{finish:1500,items:[
  assert.throws(()=>compile(level),/Trigger/);
 }
 
+for(const act of [1,2]){
+ const mine=require('../Examples/Mystic Cave '+act+'.json');
+ const assert=require('node:assert/strict');
+ assert.equal(mine.environment,5);
+ assert.equal(mine.items.filter(o=>o.t==='ring').length,act===1?173:198);
+ for(let mount=0;mount<4;mount++)assert.ok(mine.items.some(o=>o.t==='lantern'&&o.mount===mount));
+ const shafts=mine.items.filter(o=>o.t==='shaft');
+ assert.equal(shafts.length,1);
+ assert.ok(shafts[0].layer===-1 && shafts[0].x>1000);
+ assert.ok(!mine.items.some(o=>o.t==='bush'));
+ build('MCZ'+act,mine);
+}
 build('MZ1',require('../Examples/S1E3 Marble Zone.json'));
+build('MZ2',require('../Examples/S1E4 Marble Zone 2.json'));

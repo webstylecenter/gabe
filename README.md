@@ -18,6 +18,16 @@ Run [Start-Gale-Studio.bat](Start-Gale-Studio.bat). It starts a local Node.js se
 4. Place a **Test spawn** to try a specific section. Remove it to start at the beginning. New courses grow with your layout. They have no automatic finish. Angel Island keeps its original event positions, water zones, hollow tree and special puzzle logic.
 5. Choose **Publish all** or press **Ctrl+S**. Click the running Play viewport and press **U** to restart with the latest published layout. Press **Shift+2** to load the original Angel Island. A layout change does not require a C++ build.
 
+### Mystic Cave
+
+The two editable maps are in `Examples/Mystic Cave 1.json` and `Examples/Mystic Cave 2.json`. Use **Open** to import either into another series. Select **Mystic Cave** under Environment to use the mine galleries, rail beds and cave lighting on a new course.
+
+On **Background**, place a **Mine lantern** at its mounting point. Under **Properties → Attachment**, choose Floor, Ceiling, Left wall or Right wall. Each act has one **Daylight shaft** deep in the background. Its anchor positions a distant ledge with mossy rocks and ferns. Width and Height shape the light in Unreal’s volumetric fog. These objects have no collision.
+
+The original switch mechanisms use Gale bridges, swings, lifts and springs. The second act ends with Gale's eight-hit guardian. Run `python Tools/MysticCave.py <downloads-folder>` with NumPy and Pillow to regenerate the two examples from the supplied maps, chunk atlas and `Sonic Source Code/SONIC2.zip`. Regeneration replaces the example files only.
+
+![Mine lamps, rails and ferns in Unreal](Atelier/scene5.png)
+
 ### Palm models
 
 Select a tree on its Background or Foreground layer. Under **Properties → Palm model**, choose Gale, Fan palm, Realistic or Animated. The thumbnail is a still preview. The animated tree plays its imported clip in Unreal. Width, height, support and monkey attachment stay with the tree. Existing trees default to Gale. The base snaps to the closest surface by height. Use **Support** to choose a specific floor on stacked routes. The trunk extends into the surface, and the branch and monkey grip follow the selected model. Older published levels resolve their tree heights during loading.
